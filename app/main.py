@@ -10,6 +10,7 @@ from app.core.exceptions import AppException
 from app.modules.users.repository import SportRepository
 import app.modules.users.models  # noqa
 import app.modules.teams.models  # noqa
+import app.modules.matches.models  # noqa
 
 
 @asynccontextmanager
