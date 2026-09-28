@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.database import Base
 # Import all models to ensure they are registered with Base.metadata
 import app.modules.users.models  # noqa
+import app.modules.teams.models  # noqa
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

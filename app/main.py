@@ -8,6 +8,8 @@ from app.core.config import settings
 from app.core.database import Base, engine, AsyncSessionLocal
 from app.core.exceptions import AppException
 from app.modules.users.repository import SportRepository
+import app.modules.users.models  # noqa
+import app.modules.teams.models  # noqa
 
 
 @asynccontextmanager
