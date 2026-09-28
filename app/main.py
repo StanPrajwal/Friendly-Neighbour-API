@@ -1,0 +1,86 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.v1.router import api_router
+from app.core.config import settings
+from app.core.database import Base, engine, AsyncSessionLocal
+from app.core.exceptions import AppException
+from app.modules.users.repository import SportRepository
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: ensure tables are created (useful for dev/test) and seed sports
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    async with AsyncSessionLocal() as session:
+        sport_repo = SportRepository(session)
+        await sport_repo.seed_default_sports()
+        await session.commit()
+
+    yield
+
+    # Shutdown: dispose DB connection pool
+    await engine.dispose()
+
+
+app = FastAPI(
+    title="Friendly Neighbour API",
+    description="Community Sports Platform API for Cricket & Football Match Organization, Player Profiles, and Live Scoring",
+    version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    lifespan=lifespan,
+)
+
+# CORS Middleware
+if settings.BACKEND_CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.BACKEND_CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+# Exception handler for custom application exceptions
+@app.exception_handler(AppException)
+async def app_exception_handler(request: Request, exc: AppException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.detail},
+    )
+
+
+# Exception handler for unhandled exceptions
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "error": {
+                "code": "INTERNAL_SERVER_ERROR",
+                "message": "An unexpected server error occurred.",
+                "details": str(exc) if settings.ENVIRONMENT == "development" else None,
+            }
+        },
+    )
+
+
+# Mount API V1 routes
+app.include_router(api_router, prefix=settings.API_V1_STR)
+
+
+@app.get("/", include_in_schema=False)
+async def root():
+    return {
+        "name": settings.PROJECT_NAME,
+        "version": "1.0.0",
+        "docs": "/docs",
+        "health": f"{settings.API_V1_STR}/health",
+    }

@@ -1,0 +1,52 @@
+import pytest
+from httpx import AsyncClient
+
+
+@pytest.mark.asyncio
+async def test_register_and_login_flow(client: AsyncClient):
+    # 1. Register a new player
+    reg_payload = {
+        "email": "virat.kohli@example.com",
+        "password": "StrongPassword123!",
+        "full_name": "Virat Kohli",
+        "phone": "+919876543210",
+        "role": "CAPTAIN",
+    }
+    reg_response = await client.post("/api/v1/auth/register", json=reg_payload)
+    assert reg_response.status_code == 201
+    data = reg_response.json()
+    assert "access_token" in data
+    assert "refresh_token" in data
+    assert data["token_type"] == "bearer"
+
+    # 2. Duplicate registration should return 409 Conflict
+    dup_response = await client.post("/api/v1/auth/register", json=reg_payload)
+    assert dup_response.status_code == 409
+    dup_data = dup_response.json()
+    assert dup_data["error"]["code"] == "ALREADY_EXISTS"
+
+    # 3. Login with correct credentials
+    login_payload = {
+        "email": "virat.kohli@example.com",
+        "password": "StrongPassword123!",
+    }
+    login_response = await client.post("/api/v1/auth/login", json=login_payload)
+    assert login_response.status_code == 200
+    login_data = login_response.json()
+    assert "access_token" in login_data
+    assert "refresh_token" in login_data
+
+    # 4. Login with wrong password returns 401
+    bad_login = {
+        "email": "virat.kohli@example.com",
+        "password": "WrongPassword999!",
+    }
+    bad_response = await client.post("/api/v1/auth/login", json=bad_login)
+    assert bad_response.status_code == 401
+    assert bad_response.json()["error"]["code"] == "UNAUTHORIZED"
+
+    # 5. Refresh token
+    refresh_payload = {"refresh_token": login_data["refresh_token"]}
+    refresh_response = await client.post("/api/v1/auth/refresh", json=refresh_payload)
+    assert refresh_response.status_code == 200
+    assert "access_token" in refresh_response.json()
