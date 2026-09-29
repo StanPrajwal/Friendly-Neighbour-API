@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.modules.matches.models import MatchType, MatchStatus, ParticipantStatus, ChallengeStatus
 from app.modules.users.schemas import SportRead, UserRead
 from app.modules.teams.schemas import TeamRead
+from app.modules.venues.schemas import VenueRead
 
 
 class MatchBase(BaseModel):
@@ -13,13 +14,17 @@ class MatchBase(BaseModel):
     match_format: str = Field(..., max_length=64, description="e.g. T20, 5-a-side, Box Cricket")
     team_size: int = Field(11, ge=1, le=25)
     total_slots: int = Field(22, ge=2, le=50)
+    venue_id: Optional[uuid.UUID] = None
     venue_name: str = Field(..., min_length=2, max_length=255)
     venue_address: Optional[str] = Field(None, max_length=512)
     city: Optional[str] = Field(None, max_length=128)
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     scheduled_start_time: datetime
     scheduled_end_time: Optional[datetime] = None
     skill_level: str = Field("ALL", max_length=32)
     rules_or_notes: Optional[str] = None
+
 
 
 class MatchCreate(MatchBase):
@@ -31,9 +36,12 @@ class MatchCreate(MatchBase):
 class MatchUpdate(BaseModel):
     title: Optional[str] = Field(None, min_length=3, max_length=128)
     status: Optional[MatchStatus] = None
+    venue_id: Optional[uuid.UUID] = None
     venue_name: Optional[str] = Field(None, min_length=2, max_length=255)
     venue_address: Optional[str] = Field(None, max_length=512)
     city: Optional[str] = Field(None, max_length=128)
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     scheduled_start_time: Optional[datetime] = None
     scheduled_end_time: Optional[datetime] = None
     rules_or_notes: Optional[str] = None
@@ -63,10 +71,12 @@ class MatchRead(MatchBase):
     updated_at: datetime
     sport: Optional[SportRead] = None
     creator: Optional[UserRead] = None
+    venue: Optional[VenueRead] = None
     host_team: Optional[TeamRead] = None
     opposing_team: Optional[TeamRead] = None
     participants: List[MatchParticipantRead] = []
     participant_count: int = 0
+
 
     model_config = ConfigDict(from_attributes=True)
 

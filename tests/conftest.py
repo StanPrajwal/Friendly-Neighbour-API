@@ -16,6 +16,7 @@ os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 from app.core.database import Base, get_db
 from app.main import app
 from app.modules.users.repository import SportRepository
+from app.modules.venues.repository import VenueRepository
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -46,11 +47,16 @@ async def setup_db():
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 
-    # Seed initial sports
+    # Seed initial sports and venues
     async with TestingSessionLocal() as session:
         sport_repo = SportRepository(session)
         await sport_repo.seed_default_sports()
+
+        venue_repo = VenueRepository(session)
+        await venue_repo.seed_default_venues()
+
         await session.commit()
+
 
     yield
 

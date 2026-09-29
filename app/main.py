@@ -8,23 +8,30 @@ from app.core.config import settings
 from app.core.database import Base, engine, AsyncSessionLocal
 from app.core.exceptions import AppException
 from app.modules.users.repository import SportRepository
+from app.modules.venues.repository import VenueRepository
 import app.modules.users.models  # noqa
 import app.modules.teams.models  # noqa
 import app.modules.matches.models  # noqa
+import app.modules.venues.models  # noqa
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: ensure tables are created (useful for dev/test) and seed sports
+    # Startup: ensure tables are created (useful for dev/test) and seed sports and venues
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
     async with AsyncSessionLocal() as session:
         sport_repo = SportRepository(session)
         await sport_repo.seed_default_sports()
+
+        venue_repo = VenueRepository(session)
+        await venue_repo.seed_default_venues()
+
         await session.commit()
 
     yield
+
 
     # Shutdown: dispose DB connection pool
     await engine.dispose()

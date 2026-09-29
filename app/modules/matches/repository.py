@@ -27,6 +27,7 @@ class MatchRepository:
             .options(
                 selectinload(Match.sport),
                 selectinload(Match.creator),
+                selectinload(Match.venue),
                 selectinload(Match.host_team),
                 selectinload(Match.opposing_team),
                 selectinload(Match.participants).selectinload(MatchParticipant.user),
@@ -60,12 +61,14 @@ class MatchRepository:
             .options(
                 selectinload(Match.sport),
                 selectinload(Match.creator),
+                selectinload(Match.venue),
                 selectinload(Match.host_team),
                 selectinload(Match.opposing_team),
                 selectinload(Match.participants).selectinload(MatchParticipant.user),
             )
             .order_by(Match.scheduled_start_time.asc())
         )
+
 
         if sport_id:
             stmt = stmt.where(Match.sport_id == sport_id)

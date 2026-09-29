@@ -9,6 +9,7 @@ from sqlalchemy import (
     Enum,
     Integer,
     Text,
+    Float,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.modules.users.models import GUID, User, Sport
 from app.modules.teams.models import Team
+from app.modules.venues.models import Venue
 
 
 class MatchType(str, enum.Enum):
@@ -80,9 +82,14 @@ class Match(Base):
     total_slots: Mapped[int] = mapped_column(Integer, default=22, nullable=False)
     available_slots: Mapped[int] = mapped_column(Integer, default=22, nullable=False)
 
+    venue_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID, ForeignKey("venues.id", ondelete="SET NULL"), nullable=True
+    )
     venue_name: Mapped[str] = mapped_column(String(255), nullable=False)
     venue_address: Mapped[str | None] = mapped_column(String(512), nullable=True)
     city: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     scheduled_start_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -109,7 +116,9 @@ class Match(Base):
     # Relationships
     sport: Mapped["Sport"] = relationship("Sport", lazy="selectin")
     creator: Mapped["User"] = relationship("User", foreign_keys=[creator_id], lazy="selectin")
+    venue: Mapped["Venue | None"] = relationship("Venue", lazy="selectin")
     host_team: Mapped["Team | None"] = relationship("Team", foreign_keys=[host_team_id], lazy="selectin")
+
     opposing_team: Mapped["Team | None"] = relationship("Team", foreign_keys=[opposing_team_id], lazy="selectin")
     participants: Mapped[list["MatchParticipant"]] = relationship(
         "MatchParticipant",
