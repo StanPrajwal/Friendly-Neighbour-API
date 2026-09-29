@@ -5,6 +5,7 @@ from app.api.v1.users import router as users_router
 from app.api.v1.teams import router as teams_router
 from app.api.v1.matches import router as matches_router
 from app.api.v1.venues import router as venues_router
+from app.api.v1.cricket import router as cricket_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -13,4 +14,6 @@ api_router.include_router(users_router)
 api_router.include_router(teams_router)
 api_router.include_router(matches_router)
 api_router.include_router(venues_router)
+api_router.include_router(cricket_router)
+
 
