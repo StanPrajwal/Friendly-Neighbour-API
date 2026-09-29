@@ -65,14 +65,9 @@ class MatchService:
             raise ForbiddenException("Only the match creator/captain can manage this match.")
 
     async def create_match(self, user: User, payload: MatchCreate) -> Match:
-        # Requirement: Only captains (or admins) can create matches
-        if user.role not in [UserRole.CAPTAIN, UserRole.ADMIN]:
-            raise ForbiddenException(
-                "Only authorized team captains can create sports matches. Upgrade your role or found a team first."
-            )
-
         # Validate sport exists
         sport = await self.sport_repo.get_by_id(payload.sport_id)
+
         if not sport:
             raise EntityNotFoundException("Sport", payload.sport_id)
 

@@ -5,18 +5,17 @@ from httpx import AsyncClient
 
 @pytest.mark.asyncio
 async def test_match_creation_permissions(client: AsyncClient):
-    # 1. Register regular PLAYER
-    player_res = await client.post(
+    # 1. Register regular user (no special role required to create an open match)
+    user_res = await client.post(
         "/api/v1/auth/register",
         json={
-            "email": "regular.cricketer@example.com",
+            "email": "community.cricketer@example.com",
             "password": "Password123!",
-            "full_name": "Regular Cricketer",
-            "role": "PLAYER",
+            "full_name": "Community Cricketer",
         },
     )
-    player_token = player_res.json()["access_token"]
-    player_headers = {"Authorization": f"Bearer {player_token}"}
+    user_token = user_res.json()["access_token"]
+    user_headers = {"Authorization": f"Bearer {user_token}"}
 
     # Fetch sports
     sports_res = await client.get("/api/v1/sports")
@@ -34,33 +33,20 @@ async def test_match_creation_permissions(client: AsyncClient):
         "scheduled_start_time": "2026-10-05T10:00:00Z",
     }
 
-    # Regular player should be rejected (403 Forbidden)
-    res_player = await client.post("/api/v1/matches", headers=player_headers, json=match_payload)
-    assert res_player.status_code == 403
-    assert res_player.json()["error"]["code"] == "FORBIDDEN"
-
-    # 2. Register CAPTAIN
-    captain_res = await client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "match.captain@example.com",
-            "password": "Password123!",
-            "full_name": "Match Captain",
-            "role": "CAPTAIN",
-        },
-    )
-    captain_headers = {"Authorization": f"Bearer {captain_res.json()['access_token']}"}
-
-    # Captain should succeed (201 Created)
-    res_captain = await client.post("/api/v1/matches", headers=captain_headers, json=match_payload)
-    assert res_captain.status_code == 201
-    match_data = res_captain.json()
+    # Any registered user can create an open community match / pool
+    res_open = await client.post("/api/v1/matches", headers=user_headers, json=match_payload)
+    assert res_open.status_code == 201
+    match_data = res_open.json()
     assert match_data["title"] == "Weekend Gully Cricket"
     assert match_data["status"] == "OPEN"
-    # Total slots = 12, Captain auto-joined -> available_slots = 11
+    # Total slots = 12, Creator auto-joined -> available_slots = 11
     assert match_data["total_slots"] == 12
     assert match_data["available_slots"] == 11
     assert len(match_data["participants"]) == 1
+    assert match_data["participants"][0]["user_id"] is not None
+    assert match_data["participants"][0]["status"] == "CONFIRMED"
+
+
 
 
 @pytest.mark.asyncio
