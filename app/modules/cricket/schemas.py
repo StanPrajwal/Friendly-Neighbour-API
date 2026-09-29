@@ -18,6 +18,10 @@ class CricketMatchConfigCreate(BaseModel):
     opening_non_striker_id: uuid.UUID
     opening_bowler_id: uuid.UUID
     allowed_scorekeeper_ids: List[str] = Field(default_factory=list)
+    wide_penalty_runs: int = Field(1, ge=1, le=5)
+    no_ball_penalty_runs: int = Field(1, ge=1, le=5)
+    reball_on_wide: bool = True
+    reball_on_no_ball: bool = True
 
 
 class CricketBallEventCreate(BaseModel):

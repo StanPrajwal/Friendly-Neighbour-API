@@ -18,6 +18,7 @@ from app.modules.matches.models import (
     MatchType,
     ParticipantStatus,
     ChallengeStatus,
+    RuleMode,
 )
 from app.modules.matches.repository import (
     MatchRepository,
@@ -27,6 +28,7 @@ from app.modules.matches.repository import (
 from app.modules.matches.schemas import (
     MatchCreate,
     MatchUpdate,
+    MatchRulesUpdate,
     MatchJoinResponse,
     MatchParticipantRead,
     MatchChallengeCreate,
@@ -119,6 +121,7 @@ class MatchService:
         available_slots_only: bool = False,
         match_type: Optional[MatchType] = None,
         skill_level: Optional[str] = None,
+        rule_mode: Optional[RuleMode] = None,
         statuses: Optional[List[MatchStatus]] = None,
         search: Optional[str] = None,
         skip: int = 0,
@@ -131,6 +134,7 @@ class MatchService:
             available_slots_only=available_slots_only,
             match_type=match_type,
             skill_level=skill_level,
+            rule_mode=rule_mode,
             statuses=statuses,
             search=search,
             skip=skip,
@@ -149,6 +153,36 @@ class MatchService:
 
         updated = await self.match_repo.update(match, payload.model_dump(exclude_unset=True))
         await self.session.commit()
+        return updated
+
+    async def update_match_rules(
+        self, user: User, match_id: uuid.UUID, payload: MatchRulesUpdate
+    ) -> Match:
+        match = await self.get_match_or_404(match_id)
+        await self.verify_match_creator(match, user)
+
+        if match.status not in [MatchStatus.DRAFT, MatchStatus.OPEN, MatchStatus.FULL]:
+            raise AppException(400, "CANNOT_MODIFY_RULES", "Match rules can only be modified before the game starts.")
+
+        update_dict = payload.model_dump(exclude_unset=True)
+        if "total_slots" in update_dict and update_dict["total_slots"] is not None:
+            confirmed_count = await self.participant_repo.count_confirmed(match_id)
+            if update_dict["total_slots"] < confirmed_count:
+                raise AppException(
+                    400,
+                    "INVALID_TOTAL_SLOTS",
+                    f"Total slots cannot be less than confirmed player count ({confirmed_count}).",
+                )
+            update_dict["available_slots"] = update_dict["total_slots"] - confirmed_count
+            if update_dict["available_slots"] == 0:
+                update_dict["status"] = MatchStatus.FULL
+            elif match.status == MatchStatus.FULL and update_dict["available_slots"] > 0:
+                update_dict["status"] = MatchStatus.OPEN
+
+        updated = await self.match_repo.update(match, update_dict)
+        await self.session.commit()
+        await self.session.refresh(updated)
+        updated.participant_count = len([p for p in updated.participants if p.status == ParticipantStatus.CONFIRMED])
         return updated
 
     # --- Automatic Joining with Concurrency / Transaction Control ---

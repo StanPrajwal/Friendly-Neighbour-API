@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
-from app.modules.matches.models import MatchType, MatchStatus, ParticipantStatus, ChallengeStatus
+from app.modules.matches.models import MatchType, MatchStatus, ParticipantStatus, ChallengeStatus, RuleMode
 from app.modules.users.schemas import SportRead, UserRead
 from app.modules.teams.schemas import TeamRead
 from app.modules.venues.schemas import VenueRead
@@ -23,6 +23,9 @@ class MatchBase(BaseModel):
     scheduled_start_time: datetime
     scheduled_end_time: Optional[datetime] = None
     skill_level: str = Field("ALL", max_length=32)
+    rule_mode: RuleMode = RuleMode.STANDARD
+    time_limit_minutes: Optional[int] = Field(None, ge=10, le=360, description="Match duration/time limit in minutes")
+    custom_rules: Optional[dict] = Field(default_factory=dict, description="Flexible house rules, overs, wickets, subs")
     rules_or_notes: Optional[str] = None
 
 
@@ -36,6 +39,12 @@ class MatchCreate(MatchBase):
 class MatchUpdate(BaseModel):
     title: Optional[str] = Field(None, min_length=3, max_length=128)
     status: Optional[MatchStatus] = None
+    match_format: Optional[str] = Field(None, max_length=64)
+    team_size: Optional[int] = Field(None, ge=1, le=25)
+    total_slots: Optional[int] = Field(None, ge=2, le=50)
+    rule_mode: Optional[RuleMode] = None
+    time_limit_minutes: Optional[int] = Field(None, ge=10, le=360)
+    custom_rules: Optional[dict] = None
     venue_id: Optional[uuid.UUID] = None
     venue_name: Optional[str] = Field(None, min_length=2, max_length=255)
     venue_address: Optional[str] = Field(None, max_length=512)
@@ -44,6 +53,16 @@ class MatchUpdate(BaseModel):
     longitude: Optional[float] = None
     scheduled_start_time: Optional[datetime] = None
     scheduled_end_time: Optional[datetime] = None
+    rules_or_notes: Optional[str] = None
+
+
+class MatchRulesUpdate(BaseModel):
+    rule_mode: RuleMode
+    match_format: Optional[str] = Field(None, max_length=64)
+    team_size: Optional[int] = Field(None, ge=1, le=25)
+    total_slots: Optional[int] = Field(None, ge=2, le=50)
+    time_limit_minutes: Optional[int] = Field(None, ge=10, le=360)
+    custom_rules: Optional[dict] = None
     rules_or_notes: Optional[str] = None
 
 

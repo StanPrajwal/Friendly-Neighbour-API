@@ -13,6 +13,7 @@ from app.modules.matches.models import (
     MatchType,
     ParticipantStatus,
     ChallengeStatus,
+    RuleMode,
 )
 
 
@@ -51,6 +52,7 @@ class MatchRepository:
         available_slots_only: bool = False,
         match_type: Optional[MatchType] = None,
         skill_level: Optional[str] = None,
+        rule_mode: Optional[RuleMode] = None,
         statuses: Optional[List[MatchStatus]] = None,
         search: Optional[str] = None,
         skip: int = 0,
@@ -69,7 +71,6 @@ class MatchRepository:
             .order_by(Match.scheduled_start_time.asc())
         )
 
-
         if sport_id:
             stmt = stmt.where(Match.sport_id == sport_id)
         if city:
@@ -78,6 +79,8 @@ class MatchRepository:
             stmt = stmt.where(Match.available_slots > 0, Match.status == MatchStatus.OPEN)
         if match_type:
             stmt = stmt.where(Match.match_type == match_type)
+        if rule_mode:
+            stmt = stmt.where(Match.rule_mode == rule_mode)
         if skill_level and skill_level != "ALL":
             stmt = stmt.where(Match.skill_level == skill_level)
         if statuses:

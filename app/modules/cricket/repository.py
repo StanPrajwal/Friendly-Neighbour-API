@@ -32,6 +32,10 @@ class CricketRepository:
         toss_winner_team_id: Optional[uuid.UUID] = None,
         toss_decision: Optional[TossDecision] = None,
         allowed_scorekeeper_ids: Optional[List[str]] = None,
+        wide_penalty_runs: int = 1,
+        no_ball_penalty_runs: int = 1,
+        reball_on_wide: bool = True,
+        reball_on_no_ball: bool = True,
     ) -> CricketMatchConfig:
         config = await self.get_config(match_id)
         if not config:
@@ -43,6 +47,10 @@ class CricketRepository:
                 toss_winner_team_id=toss_winner_team_id,
                 toss_decision=toss_decision,
                 allowed_scorekeeper_ids=allowed_scorekeeper_ids or [],
+                wide_penalty_runs=wide_penalty_runs,
+                no_ball_penalty_runs=no_ball_penalty_runs,
+                reball_on_wide=reball_on_wide,
+                reball_on_no_ball=reball_on_no_ball,
             )
             self.session.add(config)
         else:
@@ -51,6 +59,10 @@ class CricketRepository:
             config.total_innings = total_innings
             config.toss_winner_team_id = toss_winner_team_id
             config.toss_decision = toss_decision
+            config.wide_penalty_runs = wide_penalty_runs
+            config.no_ball_penalty_runs = no_ball_penalty_runs
+            config.reball_on_wide = reball_on_wide
+            config.reball_on_no_ball = reball_on_no_ball
             if allowed_scorekeeper_ids is not None:
                 config.allowed_scorekeeper_ids = allowed_scorekeeper_ids
 

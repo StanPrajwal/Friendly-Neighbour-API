@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     Text,
     Float,
+    JSON,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -18,6 +19,11 @@ from app.core.database import Base
 from app.modules.users.models import GUID, User, Sport
 from app.modules.teams.models import Team
 from app.modules.venues.models import Venue
+
+
+class RuleMode(str, enum.Enum):
+    STANDARD = "STANDARD"
+    CASUAL = "CASUAL"
 
 
 class MatchType(str, enum.Enum):
@@ -99,6 +105,13 @@ class Match(Base):
     )
 
     skill_level: Mapped[str] = mapped_column(String(32), default="ALL", nullable=False)
+    rule_mode: Mapped[RuleMode] = mapped_column(
+        Enum(RuleMode, name="rule_mode_enum", native_enum=False),
+        default=RuleMode.STANDARD,
+        nullable=False,
+    )
+    time_limit_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    custom_rules: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     rules_or_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

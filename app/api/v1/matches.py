@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
-from app.modules.matches.models import MatchType, MatchStatus, ChallengeStatus
+from app.modules.matches.models import MatchType, MatchStatus, ChallengeStatus, RuleMode
 from app.modules.matches.schemas import (
     MatchCreate,
     MatchRead,
     MatchUpdate,
+    MatchRulesUpdate,
     MatchJoinResponse,
     MatchChallengeCreate,
     MatchChallengeRead,
@@ -32,12 +33,13 @@ async def list_matches(
     available_slots_only: bool = Query(False),
     match_type: Optional[MatchType] = Query(None),
     skill_level: Optional[str] = Query(None),
+    rule_mode: Optional[RuleMode] = Query(None),
     search: Optional[str] = Query(None),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
-    """Filter matches by sport, location, available capacity, match type, or skill level."""
+    """Filter matches by sport, location, available capacity, match type, skill level, or rule mode."""
     service = MatchService(db)
     return await service.list_matches(
         sport_id=sport_id,
@@ -46,6 +48,7 @@ async def list_matches(
         available_slots_only=available_slots_only,
         match_type=match_type,
         skill_level=skill_level,
+        rule_mode=rule_mode,
         search=search,
         skip=skip,
         limit=limit,
@@ -98,6 +101,23 @@ async def update_match(
     """Update venue, time, or rules for an upcoming match."""
     service = MatchService(db)
     return await service.update_match(current_user, match_id, payload)
+
+
+@router.patch(
+    "/matches/{match_id}/rules",
+    response_model=MatchRead,
+    status_code=status.HTTP_200_OK,
+    summary="Update casual/standard rules before game starts (Creator only)",
+)
+async def update_match_rules(
+    match_id: uuid.UUID,
+    payload: MatchRulesUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Allow match creator to adjust casual/standard rules, time limits, overs, and house rules before play."""
+    service = MatchService(db)
+    return await service.update_match_rules(current_user, match_id, payload)
 
 
 @router.post(

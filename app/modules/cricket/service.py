@@ -78,6 +78,10 @@ class CricketScoringService:
             toss_winner_team_id=payload.toss_winner_team_id,
             toss_decision=payload.toss_decision,
             allowed_scorekeeper_ids=payload.allowed_scorekeeper_ids,
+            wide_penalty_runs=payload.wide_penalty_runs,
+            no_ball_penalty_runs=payload.no_ball_penalty_runs,
+            reball_on_wide=payload.reball_on_wide,
+            reball_on_no_ball=payload.reball_on_no_ball,
         )
 
         # Check if first innings already exists; if not, create Innings 1
@@ -125,7 +129,13 @@ class CricketScoringService:
         if not innings.current_striker_id or not innings.current_non_striker_id or not innings.current_bowler_id:
             raise AppException(400, "MISSING_PLAYERS", "Active striker, non-striker, and bowler must be set.")
 
-        is_legal = payload.extras_type not in [ExtrasType.WIDE, ExtrasType.NO_BALL]
+        # Determine delivery legality based on standard rules vs casual re-ball settings
+        is_legal = True
+        if payload.extras_type == ExtrasType.WIDE:
+            is_legal = not getattr(config, "reball_on_wide", True)
+        elif payload.extras_type == ExtrasType.NO_BALL:
+            is_legal = not getattr(config, "reball_on_no_ball", True)
+
         total_runs_this_ball = payload.runs_off_bat + payload.extras_runs
 
         # Calculate over & ball indices

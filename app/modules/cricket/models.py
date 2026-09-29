@@ -59,6 +59,10 @@ class CricketMatchConfig(Base):
     )
     # List of allowed scorekeeper user UUIDs as strings. Empty list means any confirmed match participant can score.
     allowed_scorekeeper_ids: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    wide_penalty_runs: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    no_ball_penalty_runs: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    reball_on_wide: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    reball_on_no_ball: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
