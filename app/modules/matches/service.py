@@ -33,6 +33,8 @@ from app.modules.matches.schemas import (
     MatchParticipantRead,
     MatchChallengeCreate,
 )
+from app.modules.notifications.models import NotificationType
+from app.modules.notifications.service import NotificationService
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import SportRepository
 from app.modules.teams.repository import TeamRepository
@@ -55,6 +57,7 @@ class MatchService:
         self.challenge_repo = MatchChallengeRepository(session)
         self.sport_repo = SportRepository(session)
         self.team_repo = TeamRepository(session)
+        self.notif_service = NotificationService(session)
 
     async def get_match_or_404(self, match_id: uuid.UUID, for_update: bool = False) -> Match:
         match = await self.match_repo.get_by_id(match_id, for_update=for_update)
@@ -152,6 +155,15 @@ class MatchService:
             raise AppException(400, "CANNOT_MODIFY", f"Cannot modify match with status '{match.status}'.")
 
         updated = await self.match_repo.update(match, payload.model_dump(exclude_unset=True))
+        confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED and p.user_id != user.id]
+        if confirmed_user_ids:
+            await self.notif_service.notify_users(
+                user_ids=confirmed_user_ids,
+                notification_type=NotificationType.MATCH_DETAILS_UPDATED,
+                title=f"Match Details Updated: {match.title}",
+                message=f"The match details for '{match.title}' have been updated.",
+                data={"match_id": str(match.id)},
+            )
         await self.session.commit()
         return updated
 
@@ -318,6 +330,15 @@ class MatchService:
         await self.verify_match_creator(match, user)
 
         match.status = MatchStatus.CANCELLED
+        confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED and p.user_id != user.id]
+        if confirmed_user_ids:
+            await self.notif_service.notify_users(
+                user_ids=confirmed_user_ids,
+                notification_type=NotificationType.MATCH_CANCELLATION,
+                title=f"Match Cancelled: {match.title}",
+                message=f"The match '{match.title}' has been cancelled by the organizer.",
+                data={"match_id": str(match.id)},
+            )
         await self.session.commit()
         return match
 
@@ -348,6 +369,14 @@ class MatchService:
             challenged_team_id=payload.challenged_team_id,
             message=payload.message,
         )
+        if challenged.captain_id and challenged.captain_id != user.id:
+            await self.notif_service.send_notification(
+                user_id=challenged.captain_id,
+                notification_type=NotificationType.MATCH_CHALLENGE,
+                title=f"Match Challenge: {match.title}",
+                message=f"Your team '{challenged.name}' has received a match challenge for '{match.title}'.",
+                data={"match_id": str(match.id), "challenge_id": str(challenge.id)},
+            )
         await self.session.commit()
         return challenge
 
@@ -366,11 +395,20 @@ class MatchService:
         if challenge.status != ChallengeStatus.SENT:
             raise AppException(400, "ALREADY_RESPONDED", "This challenge is no longer pending.")
 
+        match = await self.get_match_or_404(challenge.match_id)
         if status == ChallengeStatus.ACCEPTED:
-            # Set opposing team on match
-            match = await self.get_match_or_404(challenge.match_id)
             match.opposing_team_id = challenge.challenged_team_id
 
         updated = await self.challenge_repo.update_status(challenge, status)
+
+        challenger_team = await self.team_repo.get_by_id(challenge.challenger_team_id)
+        if challenger_team and challenger_team.captain_id:
+            await self.notif_service.send_notification(
+                user_id=challenger_team.captain_id,
+                notification_type=NotificationType.MATCH_ACCEPTANCE,
+                title=f"Match Challenge {status.value.capitalize()}",
+                message=f"Team '{challenged_team.name}' has {status.value.lower()} your challenge for match '{match.title}'.",
+                data={"match_id": str(challenge.match_id)},
+            )
         await self.session.commit()
         return updated

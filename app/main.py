@@ -15,6 +15,7 @@ import app.modules.matches.models  # noqa
 import app.modules.venues.models  # noqa
 import app.modules.cricket.models  # noqa
 import app.modules.football.models  # noqa
+import app.modules.notifications.models  # noqa
 
 
 

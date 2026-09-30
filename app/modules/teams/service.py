@@ -29,6 +29,8 @@ from app.modules.teams.schemas import (
     TeamInvitationCreate,
     TeamMembershipRequestCreate,
 )
+from app.modules.notifications.models import NotificationType
+from app.modules.notifications.service import NotificationService
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository, SportRepository
 
@@ -49,6 +51,7 @@ class TeamService:
         self.request_repo = TeamRequestRepository(session)
         self.user_repo = UserRepository(session)
         self.sport_repo = SportRepository(session)
+        self.notif_service = NotificationService(session)
 
     async def get_team_or_404(self, team_id: uuid.UUID) -> Team:
         team = await self.team_repo.get_by_id(team_id)
@@ -216,6 +219,13 @@ class TeamService:
             invitee_id=payload.invitee_id,
             message=payload.message,
         )
+        await self.notif_service.send_notification(
+            user_id=payload.invitee_id,
+            notification_type=NotificationType.TEAM_INVITATION,
+            title=f"Team Invitation from {team.name}",
+            message=f"{user.full_name} invited you to join team '{team.name}'.",
+            data={"team_id": str(team.id), "invitation_id": str(invitation.id)},
+        )
         await self.session.commit()
         return invitation
 
@@ -272,6 +282,14 @@ class TeamService:
             user_id=user.id,
             message=payload.message,
         )
+        if team.captain_id and team.captain_id != user.id:
+            await self.notif_service.send_notification(
+                user_id=team.captain_id,
+                notification_type=NotificationType.MEMBERSHIP_REQUEST,
+                title=f"New Join Request for {team.name}",
+                message=f"{user.full_name} requested to join team '{team.name}'.",
+                data={"team_id": str(team.id), "request_id": str(req.id)},
+            )
         await self.session.commit()
         return req
 
@@ -294,6 +312,13 @@ class TeamService:
                 await self.member_repo.add_member(team_id, req.user_id, TeamRole.MEMBER)
 
         updated = await self.request_repo.update_status(req, status)
+        await self.notif_service.send_notification(
+            user_id=req.user_id,
+            notification_type=NotificationType.MEMBERSHIP_REQUEST,
+            title=f"Join Request {status.value.capitalize()} by {team.name}",
+            message=f"Your request to join team '{team.name}' has been {status.value.lower()}.",
+            data={"team_id": str(team.id)},
+        )
         await self.session.commit()
         return updated
 

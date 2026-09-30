@@ -29,6 +29,8 @@ from app.modules.football.schemas import (
 )
 from app.modules.matches.models import Match, MatchStatus, ParticipantStatus
 from app.modules.matches.repository import MatchRepository, MatchParticipantRepository
+from app.modules.notifications.models import NotificationType
+from app.modules.notifications.service import NotificationService
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
 
@@ -40,6 +42,7 @@ class FootballScoringService:
         self.match_repo = MatchRepository(session)
         self.participant_repo = MatchParticipantRepository(session)
         self.user_repo = UserRepository(session)
+        self.notif_service = NotificationService(session)
 
     async def verify_scorekeeper(
         self, match: Match, user: User, config: FootballMatchConfig
@@ -222,6 +225,15 @@ class FootballScoringService:
             await self._record_internal_event(
                 match_id, user, FootballEventType.PERIOD_TRANSITION, clock.period, current_minute, notes="Match Concluded"
             )
+            confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED]
+            if confirmed_user_ids:
+                await self.notif_service.notify_users(
+                    user_ids=confirmed_user_ids,
+                    notification_type=NotificationType.MATCH_COMPLETED,
+                    title=f"Full Time: {match.title}",
+                    message=f"The football match '{match.title}' has concluded!",
+                    data={"match_id": str(match.id)},
+                )
 
         elif action == "ADJUST_TIME":
             if action_data.adjust_minute is not None:

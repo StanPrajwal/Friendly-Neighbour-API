@@ -30,6 +30,8 @@ from app.modules.cricket.schemas import (
 )
 from app.modules.matches.models import Match, MatchStatus, ParticipantStatus
 from app.modules.matches.repository import MatchRepository
+from app.modules.notifications.models import NotificationType
+from app.modules.notifications.service import NotificationService
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
 
@@ -40,6 +42,7 @@ class CricketScoringService:
         self.cricket_repo = CricketRepository(session)
         self.match_repo = MatchRepository(session)
         self.user_repo = UserRepository(session)
+        self.notif_service = NotificationService(session)
 
     async def verify_scorekeeper(self, match: Match, user: User, config: Optional[CricketMatchConfig] = None) -> None:
         """Verify if current user is authorized to submit scoring events."""
@@ -250,6 +253,15 @@ class CricketScoringService:
             elif innings.innings_number >= config.total_innings or is_target_chased:
                 # Match is officially completed!
                 match.status = MatchStatus.COMPLETED
+                confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED]
+                if confirmed_user_ids:
+                    await self.notif_service.notify_users(
+                        user_ids=confirmed_user_ids,
+                        notification_type=NotificationType.MATCH_COMPLETED,
+                        title=f"Match Concluded: {match.title}",
+                        message=f"The cricket match '{match.title}' has concluded!",
+                        data={"match_id": str(match.id)},
+                    )
 
         await self.session.commit()
         return await self.get_live_scoreboard(match_id)
