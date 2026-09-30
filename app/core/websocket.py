@@ -3,7 +3,7 @@ from typing import Dict, List
 from fastapi import WebSocket
 
 
-class CricketConnectionManager:
+class ConnectionManager:
     def __init__(self):
         # match_id -> list of active WebSockets
         self.active_connections: Dict[uuid.UUID, List[WebSocket]] = {}
@@ -31,4 +31,13 @@ class CricketConnectionManager:
                     self.disconnect(match_id, connection)
 
 
+class CricketConnectionManager(ConnectionManager):
+    pass
+
+
+class FootballConnectionManager(ConnectionManager):
+    pass
+
+
 cricket_ws_manager = CricketConnectionManager()
+football_ws_manager = FootballConnectionManager()
