@@ -9,6 +9,7 @@ from app.api.v1.cricket import router as cricket_router
 from app.api.v1.football import router as football_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.history import router as history_router
+from app.api.v1.feedback import router as feedback_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -21,5 +22,6 @@ api_router.include_router(cricket_router)
 api_router.include_router(football_router)
 api_router.include_router(notifications_router)
 api_router.include_router(history_router)
+api_router.include_router(feedback_router)
 
 

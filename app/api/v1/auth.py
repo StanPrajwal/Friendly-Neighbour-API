@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.rate_limit import auth_rate_limiter
 from app.modules.auth.schemas import (
     LoginRequest,
     RefreshTokenRequest,
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     "/register",
     response_model=TokenResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(auth_rate_limiter)],
     summary="Register a new player/captain",
 )
 async def register(
@@ -33,6 +35,7 @@ async def register(
     "/login",
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(auth_rate_limiter)],
     summary="Login with email and password",
 )
 async def login(

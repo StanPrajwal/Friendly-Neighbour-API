@@ -1,6 +1,11 @@
 import uuid
+import asyncio
+from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
+
+# Concurrency lock per match to guarantee authoritative serial score updates
+_cricket_match_locks: Dict[uuid.UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 from app.core.exceptions import (
     AppException,
@@ -112,159 +117,160 @@ class CricketScoringService:
         user: User,
         payload: CricketBallEventCreate,
     ) -> CricketLiveScoreRead:
-        match = await self.match_repo.get_by_id(match_id)
-        if not match:
-            raise EntityNotFoundException("Match", match_id)
+        async with _cricket_match_locks[match_id]:
+            match = await self.match_repo.get_by_id(match_id)
+            if not match:
+                raise EntityNotFoundException("Match", match_id)
 
-        config = await self.cricket_repo.get_config(match_id)
-        if not config:
-            raise AppException(400, "CONFIG_REQUIRED", "Cricket match configuration must be initialized before scoring.")
+            config = await self.cricket_repo.get_config(match_id)
+            if not config:
+                raise AppException(400, "CONFIG_REQUIRED", "Cricket match configuration must be initialized before scoring.")
 
-        await self.verify_scorekeeper(match, user, config)
+            await self.verify_scorekeeper(match, user, config)
 
-        innings = await self.cricket_repo.get_current_innings(match_id)
-        if not innings:
-            raise AppException(400, "NO_ACTIVE_INNINGS", "There is no active innings to record deliveries for.")
+            innings = await self.cricket_repo.get_current_innings(match_id)
+            if not innings:
+                raise AppException(400, "NO_ACTIVE_INNINGS", "There is no active innings to record deliveries for.")
 
-        if innings.is_completed:
-            raise AppException(400, "INNINGS_COMPLETED", "Current innings is already completed.")
+            if innings.is_completed:
+                raise AppException(400, "INNINGS_COMPLETED", "Current innings is already completed.")
 
-        if not innings.current_striker_id or not innings.current_non_striker_id or not innings.current_bowler_id:
-            raise AppException(400, "MISSING_PLAYERS", "Active striker, non-striker, and bowler must be set.")
+            if not innings.current_striker_id or not innings.current_non_striker_id or not innings.current_bowler_id:
+                raise AppException(400, "MISSING_PLAYERS", "Active striker, non-striker, and bowler must be set.")
 
-        # Determine delivery legality based on standard rules vs casual re-ball settings
-        is_legal = True
-        if payload.extras_type == ExtrasType.WIDE:
-            is_legal = not getattr(config, "reball_on_wide", True)
-        elif payload.extras_type == ExtrasType.NO_BALL:
-            is_legal = not getattr(config, "reball_on_no_ball", True)
+            # Determine delivery legality based on standard rules vs casual re-ball settings
+            is_legal = True
+            if payload.extras_type == ExtrasType.WIDE:
+                is_legal = not getattr(config, "reball_on_wide", True)
+            elif payload.extras_type == ExtrasType.NO_BALL:
+                is_legal = not getattr(config, "reball_on_no_ball", True)
 
-        total_runs_this_ball = payload.runs_off_bat + payload.extras_runs
+            total_runs_this_ball = payload.runs_off_bat + payload.extras_runs
 
-        # Calculate over & ball indices
-        current_legal_balls = innings.total_legal_balls
-        over_number = current_legal_balls // 6
-        ball_in_over = (current_legal_balls % 6) + 1 if is_legal else (current_legal_balls % 6)
+            # Calculate over & ball indices
+            current_legal_balls = innings.total_legal_balls
+            over_number = current_legal_balls // 6
+            ball_in_over = (current_legal_balls % 6) + 1 if is_legal else (current_legal_balls % 6)
 
-        # Get last sequence number
-        last_ball = await self.cricket_repo.get_last_active_ball(innings.id)
-        next_seq = (last_ball.sequence_number + 1) if last_ball else 1
+            # Get last sequence number
+            last_ball = await self.cricket_repo.get_last_active_ball(innings.id)
+            next_seq = (last_ball.sequence_number + 1) if last_ball else 1
 
-        # Create ball event
-        ball_event = CricketBallEvent(
-            innings_id=innings.id,
-            match_id=match_id,
-            sequence_number=next_seq,
-            over_number=over_number,
-            ball_in_over=ball_in_over,
-            is_legal_delivery=is_legal,
-            striker_id=innings.current_striker_id,
-            non_striker_id=innings.current_non_striker_id,
-            bowler_id=innings.current_bowler_id,
-            runs_off_bat=payload.runs_off_bat,
-            extras_type=payload.extras_type,
-            extras_runs=payload.extras_runs,
-            is_wicket=payload.is_wicket,
-            dismissal_type=payload.dismissal_type if payload.is_wicket else None,
-            dismissed_player_id=payload.dismissed_player_id if payload.is_wicket else None,
-            fielder_id=payload.fielder_id if payload.is_wicket else None,
-            scorekeeper_id=user.id,
-        )
-        self.session.add(ball_event)
-
-        # Update innings aggregates
-        innings.total_runs += total_runs_this_ball
-        if is_legal:
-            innings.total_legal_balls += 1
-
-        # Extras breakdown
-        if payload.extras_type == ExtrasType.WIDE:
-            innings.extras_wides += payload.extras_runs
-        elif payload.extras_type == ExtrasType.NO_BALL:
-            innings.extras_no_balls += payload.extras_runs
-        elif payload.extras_type == ExtrasType.BYE:
-            innings.extras_byes += payload.extras_runs
-        elif payload.extras_type == ExtrasType.LEG_BYE:
-            innings.extras_leg_byes += payload.extras_runs
-        elif payload.extras_type == ExtrasType.PENALTY:
-            innings.extras_penalty += payload.extras_runs
-
-        # Handle Wickets & incoming batsman
-        if payload.is_wicket:
-            innings.total_wickets += 1
-            dismissed_id = payload.dismissed_player_id or innings.current_striker_id
-            
-            # If not all out, incoming batsman replaces dismissed batsman
-            if innings.total_wickets < config.wickets_per_innings:
-                if not payload.incoming_batsman_id:
-                    raise AppException(400, "BATSMAN_REQUIRED", "An incoming batsman must be selected when a wicket falls.")
-                if dismissed_id == innings.current_striker_id:
-                    innings.current_striker_id = payload.incoming_batsman_id
-                else:
-                    innings.current_non_striker_id = payload.incoming_batsman_id
-
-        # Strike rotation:
-        # Odd runs rotated on the delivery (e.g. 1, 3 runs)
-        runs_for_rotation = payload.runs_off_bat if payload.extras_type == ExtrasType.NONE else total_runs_this_ball
-        if runs_for_rotation % 2 != 0:
-            innings.current_striker_id, innings.current_non_striker_id = (
-                innings.current_non_striker_id,
-                innings.current_striker_id,
+            # Create ball event
+            ball_event = CricketBallEvent(
+                innings_id=innings.id,
+                match_id=match_id,
+                sequence_number=next_seq,
+                over_number=over_number,
+                ball_in_over=ball_in_over,
+                is_legal_delivery=is_legal,
+                striker_id=innings.current_striker_id,
+                non_striker_id=innings.current_non_striker_id,
+                bowler_id=innings.current_bowler_id,
+                runs_off_bat=payload.runs_off_bat,
+                extras_type=payload.extras_type,
+                extras_runs=payload.extras_runs,
+                is_wicket=payload.is_wicket,
+                dismissal_type=payload.dismissal_type if payload.is_wicket else None,
+                dismissed_player_id=payload.dismissed_player_id if payload.is_wicket else None,
+                fielder_id=payload.fielder_id if payload.is_wicket else None,
+                scorekeeper_id=user.id,
             )
+            self.session.add(ball_event)
 
-        # Over completion: after 6 legal deliveries
-        over_completed = is_legal and (innings.total_legal_balls % 6 == 0)
-        if over_completed:
-            # Swap ends at end of over
-            innings.current_striker_id, innings.current_non_striker_id = (
-                innings.current_non_striker_id,
-                innings.current_striker_id,
-            )
-            if payload.next_bowler_id:
-                innings.current_bowler_id = payload.next_bowler_id
+            # Update innings aggregates
+            innings.total_runs += total_runs_this_ball
+            if is_legal:
+                innings.total_legal_balls += 1
 
-        # Check Innings Completion conditions:
-        is_all_out = innings.total_wickets >= config.wickets_per_innings
-        is_overs_finished = innings.total_legal_balls >= (config.overs_per_innings * 6)
-        is_target_chased = innings.target_runs is not None and innings.total_runs >= innings.target_runs
+            # Extras breakdown
+            if payload.extras_type == ExtrasType.WIDE:
+                innings.extras_wides += payload.extras_runs
+            elif payload.extras_type == ExtrasType.NO_BALL:
+                innings.extras_no_balls += payload.extras_runs
+            elif payload.extras_type == ExtrasType.BYE:
+                innings.extras_byes += payload.extras_runs
+            elif payload.extras_type == ExtrasType.LEG_BYE:
+                innings.extras_leg_byes += payload.extras_runs
+            elif payload.extras_type == ExtrasType.PENALTY:
+                innings.extras_penalty += payload.extras_runs
 
-        if is_all_out or is_overs_finished or is_target_chased:
-            innings.is_completed = True
+            # Handle Wickets & incoming batsman
+            if payload.is_wicket:
+                innings.total_wickets += 1
+                dismissed_id = payload.dismissed_player_id or innings.current_striker_id
+                
+                # If not all out, incoming batsman replaces dismissed batsman
+                if innings.total_wickets < config.wickets_per_innings:
+                    if not payload.incoming_batsman_id:
+                        raise AppException(400, "BATSMAN_REQUIRED", "An incoming batsman must be selected when a wicket falls.")
+                    if dismissed_id == innings.current_striker_id:
+                        innings.current_striker_id = payload.incoming_batsman_id
+                    else:
+                        innings.current_non_striker_id = payload.incoming_batsman_id
 
-            # If this was Innings 1, prepare Innings 2 target
-            if innings.innings_number == 1 and config.total_innings >= 2:
-                # Target for 2nd innings is 1st innings total runs + 1
-                target = innings.total_runs + 1
-                # Check if Innings 2 already exists
-                all_innings = await self.cricket_repo.get_all_innings(match_id)
-                innings_2 = next((inn for inn in all_innings if inn.innings_number == 2), None)
-                if not innings_2 and payload.incoming_batsman_id and payload.next_bowler_id:
-                    # Automatically spin up Innings 2 if players provided
-                    await self.cricket_repo.create_innings(
-                        match_id=match_id,
-                        innings_number=2,
-                        batting_team_id=innings.bowling_team_id,
-                        bowling_team_id=innings.batting_team_id,
-                        striker_id=payload.incoming_batsman_id,
-                        non_striker_id=innings.current_non_striker_id or payload.incoming_batsman_id,
-                        bowler_id=payload.next_bowler_id,
-                        target_runs=target,
-                    )
-            elif innings.innings_number >= config.total_innings or is_target_chased:
-                # Match is officially completed!
-                match.status = MatchStatus.COMPLETED
-                confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED]
-                if confirmed_user_ids:
-                    await self.notif_service.notify_users(
-                        user_ids=confirmed_user_ids,
-                        notification_type=NotificationType.MATCH_COMPLETED,
-                        title=f"Match Concluded: {match.title}",
-                        message=f"The cricket match '{match.title}' has concluded!",
-                        data={"match_id": str(match.id)},
-                    )
+            # Strike rotation:
+            # Odd runs rotated on the delivery (e.g. 1, 3 runs)
+            runs_for_rotation = payload.runs_off_bat if payload.extras_type == ExtrasType.NONE else total_runs_this_ball
+            if runs_for_rotation % 2 != 0:
+                innings.current_striker_id, innings.current_non_striker_id = (
+                    innings.current_non_striker_id,
+                    innings.current_striker_id,
+                )
 
-        await self.session.commit()
-        return await self.get_live_scoreboard(match_id)
+            # Over completion: after 6 legal deliveries
+            over_completed = is_legal and (innings.total_legal_balls % 6 == 0)
+            if over_completed:
+                # Swap ends at end of over
+                innings.current_striker_id, innings.current_non_striker_id = (
+                    innings.current_non_striker_id,
+                    innings.current_striker_id,
+                )
+                if payload.next_bowler_id:
+                    innings.current_bowler_id = payload.next_bowler_id
+
+            # Check Innings Completion conditions:
+            is_all_out = innings.total_wickets >= config.wickets_per_innings
+            is_overs_finished = innings.total_legal_balls >= (config.overs_per_innings * 6)
+            is_target_chased = innings.target_runs is not None and innings.total_runs >= innings.target_runs
+
+            if is_all_out or is_overs_finished or is_target_chased:
+                innings.is_completed = True
+
+                # If this was Innings 1, prepare Innings 2 target
+                if innings.innings_number == 1 and config.total_innings >= 2:
+                    # Target for 2nd innings is 1st innings total runs + 1
+                    target = innings.total_runs + 1
+                    # Check if Innings 2 already exists
+                    all_innings = await self.cricket_repo.get_all_innings(match_id)
+                    innings_2 = next((inn for inn in all_innings if inn.innings_number == 2), None)
+                    if not innings_2 and payload.incoming_batsman_id and payload.next_bowler_id:
+                        # Automatically spin up Innings 2 if players provided
+                        await self.cricket_repo.create_innings(
+                            match_id=match_id,
+                            innings_number=2,
+                            batting_team_id=innings.bowling_team_id,
+                            bowling_team_id=innings.batting_team_id,
+                            striker_id=payload.incoming_batsman_id,
+                            non_striker_id=innings.current_non_striker_id or payload.incoming_batsman_id,
+                            bowler_id=payload.next_bowler_id,
+                            target_runs=target,
+                        )
+                elif innings.innings_number >= config.total_innings or is_target_chased:
+                    # Match is officially completed!
+                    match.status = MatchStatus.COMPLETED
+                    confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED]
+                    if confirmed_user_ids:
+                        await self.notif_service.notify_users(
+                            user_ids=confirmed_user_ids,
+                            notification_type=NotificationType.MATCH_COMPLETED,
+                            title=f"Match Concluded: {match.title}",
+                            message=f"The cricket match '{match.title}' has concluded!",
+                            data={"match_id": str(match.id)},
+                        )
+
+            await self.session.commit()
+            return await self.get_live_scoreboard(match_id)
 
     async def undo_last_delivery(self, match_id: uuid.UUID, user: User) -> CricketLiveScoreRead:
         match = await self.match_repo.get_by_id(match_id)

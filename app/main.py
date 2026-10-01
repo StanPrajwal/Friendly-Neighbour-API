@@ -16,7 +16,11 @@ import app.modules.venues.models  # noqa
 import app.modules.cricket.models  # noqa
 import app.modules.football.models  # noqa
 import app.modules.notifications.models  # noqa
+import app.modules.feedback.models  # noqa
+from app.core.logging import setup_logging, logger
 
+# Initialize structured logging
+setup_logging()
 
 
 @asynccontextmanager
@@ -34,11 +38,12 @@ async def lifespan(app: FastAPI):
 
         await session.commit()
 
+    logger.info("Friendly Neighbour backend initialized and ready for beta traffic.")
     yield
-
 
     # Shutdown: dispose DB connection pool
     await engine.dispose()
+    logger.info("Friendly Neighbour backend connection pool disposed gracefully.")
 
 
 app = FastAPI(
@@ -74,6 +79,7 @@ async def app_exception_handler(request: Request, exc: AppException):
 # Exception handler for unhandled exceptions
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.error("Unhandled server exception on %s %s: %s", request.method, request.url.path, str(exc), exc_info=True)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
@@ -90,11 +96,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
 
+@app.get("/health", tags=["Health"], summary="Top-level health check")
+async def health_check():
+    """Simple, lightweight health check endpoint returning {'status': 'ok'} for beta hosting (Render/Railway)."""
+    return {"status": "ok"}
+
+
 @app.get("/", include_in_schema=False)
 async def root():
     return {
         "name": settings.PROJECT_NAME,
         "version": "1.0.0",
         "docs": "/docs",
-        "health": f"{settings.API_V1_STR}/health",
+        "health": "/health",
     }
