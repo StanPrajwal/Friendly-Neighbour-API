@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -16,6 +17,7 @@ os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 
 from app.core.database import Base, get_db
 from app.main import app
+from app.modules.users.models import User, UserRole
 from app.modules.users.repository import SportRepository
 from app.modules.venues.repository import VenueRepository
 
@@ -78,3 +80,14 @@ async def client() -> AsyncClient:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
+
+
+@pytest.fixture
+def set_user_role():
+    """Grant a role directly in the DB (self-registration can only create PLAYERs)."""
+    async def _set(email: str, role: UserRole) -> None:
+        async with TestingSessionLocal() as session:
+            await session.execute(update(User).where(User.email == email).values(role=role))
+            await session.commit()
+
+    return _set

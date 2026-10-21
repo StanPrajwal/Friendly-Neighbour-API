@@ -1,11 +1,11 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.rate_limit import feedback_rate_limiter
-from app.api.deps import get_optional_current_user, get_current_user
-from app.modules.users.models import User
+from app.api.deps import get_optional_current_user, require_role
+from app.modules.users.models import User, UserRole
 from app.modules.feedback.schemas import FeedbackCreate, FeedbackResponse
 from app.modules.feedback.service import FeedbackService
 
@@ -35,11 +35,13 @@ async def submit_feedback(
 @router.get(
     "",
     response_model=List[FeedbackResponse],
-    summary="List feedback submissions (Admin/Staff only)",
+    summary="List feedback submissions (Admin only)",
 )
 async def list_feedback(
-    current_user: User = Depends(get_current_user),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(require_role(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
     service = FeedbackService(db)
-    return await service.get_recent_feedback()
+    return await service.get_recent_feedback(limit=limit, offset=offset)

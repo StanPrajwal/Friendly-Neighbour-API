@@ -31,17 +31,24 @@ async def test_rbac_guards(client: AsyncClient):
     )
     player_token = player_res.json()["access_token"]
 
-    # 2. Register CAPTAIN
+    # 2. Register a user who becomes CAPTAIN by creating a team
     captain_res = await client.post(
         "/api/v1/auth/register",
         json={
             "email": "team.captain@example.com",
             "password": "Password123!",
             "full_name": "Team Captain",
-            "role": "CAPTAIN",
         },
     )
     captain_token = captain_res.json()["access_token"]
+    sports_res = await client.get("/api/v1/sports")
+    cricket_sport = next(s for s in sports_res.json() if s["slug"] == "cricket")
+    team_res = await client.post(
+        "/api/v1/teams",
+        headers={"Authorization": f"Bearer {captain_token}"},
+        json={"name": "RBAC Strikers", "sport_id": cricket_sport["id"], "city": "Pune"},
+    )
+    assert team_res.status_code == 201
 
     # 3. Regular player access to captain endpoint should be 403 Forbidden
     res_player = await client.get(

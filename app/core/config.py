@@ -25,7 +25,10 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
 
-    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+    # Reverse proxies whose X-Forwarded-For header is trusted for client IPs
+    TRUSTED_PROXIES: List[str] = []
+
+    @field_validator("BACKEND_CORS_ORIGINS", "TRUSTED_PROXIES", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
         if isinstance(v, str) and not v.startswith("["):

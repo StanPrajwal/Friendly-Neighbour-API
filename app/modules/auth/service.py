@@ -10,7 +10,7 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.auth.schemas import LoginRequest, RegisterRequest, TokenResponse
-from app.modules.users.models import User
+from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
 
 
@@ -30,7 +30,9 @@ class AuthService:
             hashed_password=hashed,
             full_name=payload.full_name,
             phone=payload.phone,
-            role=payload.role or "PLAYER",
+            # Self-registration always yields a PLAYER; CAPTAIN is earned by creating a team
+            # and ADMIN is only granted out-of-band (seed script / DB).
+            role=UserRole.PLAYER,
         )
         await self.session.commit()
 

@@ -50,3 +50,23 @@ async def test_register_and_login_flow(client: AsyncClient):
     refresh_response = await client.post("/api/v1/auth/refresh", json=refresh_payload)
     assert refresh_response.status_code == 200
     assert "access_token" in refresh_response.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested_role", ["ADMIN", "CAPTAIN"])
+async def test_self_registration_cannot_choose_privileged_role(client: AsyncClient, requested_role: str):
+    reg_response = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"sneaky.{requested_role.lower()}@example.com",
+            "password": "Password123!",
+            "full_name": "Sneaky User",
+            "role": requested_role,
+        },
+    )
+    assert reg_response.status_code == 201
+    token = reg_response.json()["access_token"]
+
+    me = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["role"] == "PLAYER"

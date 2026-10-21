@@ -8,37 +8,61 @@ from app.core.exceptions import AppException
 class InMemoryRateLimiter:
     """Lightweight in-memory sliding-window rate limiter for beta release.
     Does not require external infrastructure like Redis.
+
+    Note: state is per-process, so with multiple workers each worker enforces
+    its own window. Move to a shared store (Redis) before scaling out.
     """
 
-    def __init__(self, requests_per_minute: int = 20):
+    def __init__(self, requests_per_minute: int = 20, skip_in_testing: bool = True):
         self.requests_per_minute = requests_per_minute
         self.window_seconds = 60
+        self.skip_in_testing = skip_in_testing
         # mapping: key (e.g. client IP) -> list of timestamps
         self.requests: Dict[str, List[float]] = defaultdict(list)
+        self._last_sweep = 0.0
 
     def _cleanup(self, now: float, key: str) -> None:
         cutoff = now - self.window_seconds
         self.requests[key] = [ts for ts in self.requests[key] if ts > cutoff]
 
+    def _sweep(self, now: float) -> None:
+        """Drop idle keys so the map doesn't grow without bound."""
+        if now - self._last_sweep < self.window_seconds:
+            return
+        cutoff = now - self.window_seconds
+        for key in [k for k, stamps in self.requests.items() if not stamps or stamps[-1] <= cutoff]:
+            del self.requests[key]
+        self._last_sweep = now
+
+    @staticmethod
+    def _client_ip(request: Request) -> str:
+        from app.core.config import settings
+
+        peer = request.client.host if request.client else "unknown"
+        # Only honour X-Forwarded-For when the direct peer is a proxy we trust;
+        # otherwise any client could rotate the header to dodge the limit.
+        if peer in settings.TRUSTED_PROXIES:
+            forwarded = request.headers.get("X-Forwarded-For")
+            if forwarded:
+                return forwarded.split(",")[0].strip()
+        return peer
+
     async def __call__(self, request: Request) -> None:
         from app.core.config import settings
-        if settings.ENVIRONMENT == "testing":
+        if self.skip_in_testing and settings.ENVIRONMENT == "testing":
             return
 
-        # Extract client IP (handle proxies if X-Forwarded-For is present)
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            client_ip = forwarded.split(",")[0].strip()
-        else:
-            client_ip = request.client.host if request.client else "unknown"
+        client_ip = self._client_ip(request)
 
         now = time.time()
+        self._sweep(now)
         self._cleanup(now, client_ip)
 
         if len(self.requests[client_ip]) >= self.requests_per_minute:
             raise AppException(
                 status_code=429,
-                detail=f"Rate limit exceeded. Maximum {self.requests_per_minute} requests per minute allowed.",
+                code="RATE_LIMITED",
+                message=f"Rate limit exceeded. Maximum {self.requests_per_minute} requests per minute allowed.",
             )
 
         self.requests[client_ip].append(now)
@@ -46,4 +70,5 @@ class InMemoryRateLimiter:
 
 # Pre-configured rate limiters for sensitive routes
 auth_rate_limiter = InMemoryRateLimiter(requests_per_minute=15)
+refresh_rate_limiter = InMemoryRateLimiter(requests_per_minute=30)
 feedback_rate_limiter = InMemoryRateLimiter(requests_per_minute=10)

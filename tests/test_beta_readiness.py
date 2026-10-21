@@ -1,6 +1,8 @@
 import pytest
 from httpx import AsyncClient
 
+from app.modules.users.models import UserRole
+
 
 @pytest.mark.asyncio
 async def test_top_level_health_check(client: AsyncClient):
@@ -14,7 +16,7 @@ async def test_top_level_health_check(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_beta_feedback_submission_and_listing(client: AsyncClient):
+async def test_beta_feedback_submission_and_listing(client: AsyncClient, set_user_role):
     """
     Tests beta feedback API:
     - Anonymous and authenticated bug/suggestion reports
@@ -66,11 +68,32 @@ async def test_beta_feedback_submission_and_listing(client: AsyncClient):
     assert auth_data["user_id"] == u_id
     assert auth_data["category"] == "SUGGESTION"
 
-    # 3. List feedback
-    list_res = await client.get("/api/v1/feedback", headers=u_headers)
+    # 3. Regular users cannot list feedback (contains reporters' contact emails)
+    forbidden_res = await client.get("/api/v1/feedback", headers=u_headers)
+    assert forbidden_res.status_code == 403
+
+    anon_list_res = await client.get("/api/v1/feedback")
+    assert anon_list_res.status_code == 401
+
+    # 4. Admin can list feedback
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": "beta.admin@example.com", "password": "Password123!", "full_name": "Beta Admin"},
+    )
+    await set_user_role("beta.admin@example.com", UserRole.ADMIN)
+    admin_login = await client.post(
+        "/api/v1/auth/login", json={"email": "beta.admin@example.com", "password": "Password123!"}
+    )
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    list_res = await client.get("/api/v1/feedback", headers=admin_headers)
     assert list_res.status_code == 200
     items = list_res.json()
     assert len(items) >= 2
+
+    paged_res = await client.get("/api/v1/feedback?limit=1", headers=admin_headers)
+    assert paged_res.status_code == 200
+    assert len(paged_res.json()) == 1
 
 
 @pytest.mark.asyncio
