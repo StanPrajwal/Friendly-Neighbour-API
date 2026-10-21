@@ -1,3 +1,4 @@
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,6 +8,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import Base, engine, AsyncSessionLocal
 from app.core.exceptions import AppException
+from app.core.monitoring import monitoring
 from app.modules.users.repository import SportRepository
 from app.modules.venues.repository import VenueRepository
 import app.modules.users.models  # noqa
@@ -67,6 +69,22 @@ if settings.BACKEND_CORS_ORIGINS:
     )
 
 
+# Request metrics for the admin monitoring page
+@app.middleware("http")
+async def record_request_metrics(request: Request, call_next):
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Details are captured by unhandled_exception_handler
+        monitoring.record_request(request.url.path, 500, (time.perf_counter() - started) * 1000)
+        raise
+    monitoring.record_request(request.url.path, response.status_code, (time.perf_counter() - started) * 1000)
+    if response.status_code >= 500:
+        monitoring.record_error(request.method, request.url.path, response.status_code, f"HTTP {response.status_code}")
+    return response
+
+
 # Exception handler for custom application exceptions
 @app.exception_handler(AppException)
 async def app_exception_handler(request: Request, exc: AppException):
@@ -80,6 +98,7 @@ async def app_exception_handler(request: Request, exc: AppException):
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.error("Unhandled server exception on %s %s: %s", request.method, request.url.path, str(exc), exc_info=True)
+    monitoring.record_error(request.method, request.url.path, 500, type(exc).__name__, str(exc))
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={

@@ -3,6 +3,7 @@ from collections import defaultdict
 from typing import Dict, List
 from fastapi import Request
 from app.core.exceptions import AppException
+from app.core.monitoring import monitoring
 
 
 class InMemoryRateLimiter:
@@ -13,7 +14,8 @@ class InMemoryRateLimiter:
     its own window. Move to a shared store (Redis) before scaling out.
     """
 
-    def __init__(self, requests_per_minute: int = 20, skip_in_testing: bool = True):
+    def __init__(self, name: str, requests_per_minute: int = 20, skip_in_testing: bool = True):
+        self.name = name
         self.requests_per_minute = requests_per_minute
         self.window_seconds = 60
         self.skip_in_testing = skip_in_testing
@@ -59,6 +61,7 @@ class InMemoryRateLimiter:
         self._cleanup(now, client_ip)
 
         if len(self.requests[client_ip]) >= self.requests_per_minute:
+            monitoring.record_rate_limit_hit(self.name)
             raise AppException(
                 status_code=429,
                 code="RATE_LIMITED",
@@ -69,6 +72,8 @@ class InMemoryRateLimiter:
 
 
 # Pre-configured rate limiters for sensitive routes
-auth_rate_limiter = InMemoryRateLimiter(requests_per_minute=15)
-refresh_rate_limiter = InMemoryRateLimiter(requests_per_minute=30)
-feedback_rate_limiter = InMemoryRateLimiter(requests_per_minute=10)
+auth_rate_limiter = InMemoryRateLimiter("auth", requests_per_minute=15)
+refresh_rate_limiter = InMemoryRateLimiter("token-refresh", requests_per_minute=30)
+feedback_rate_limiter = InMemoryRateLimiter("feedback", requests_per_minute=10)
+
+ALL_RATE_LIMITERS = [auth_rate_limiter, refresh_rate_limiter, feedback_rate_limiter]

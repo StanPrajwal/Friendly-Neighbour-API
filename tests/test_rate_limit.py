@@ -9,8 +9,8 @@ from app.core.rate_limit import InMemoryRateLimiter, auth_rate_limiter, refresh_
 from app.main import app
 
 # Limiters that stay active under ENVIRONMENT=testing
-strict_limiter = InMemoryRateLimiter(requests_per_minute=2, skip_in_testing=False)
-proxy_limiter = InMemoryRateLimiter(requests_per_minute=1, skip_in_testing=False)
+strict_limiter = InMemoryRateLimiter("test-strict", requests_per_minute=2, skip_in_testing=False)
+proxy_limiter = InMemoryRateLimiter("test-proxy", requests_per_minute=1, skip_in_testing=False)
 
 rate_router = APIRouter(prefix="/test-rate-limit")
 
