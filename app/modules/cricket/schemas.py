@@ -9,7 +9,8 @@ from app.modules.cricket.models import TossDecision, ExtrasType, DismissalType
 class CricketMatchConfigCreate(BaseModel):
     overs_per_innings: int = Field(20, ge=1, le=50)
     wickets_per_innings: int = Field(10, ge=1, le=20)
-    total_innings: int = Field(2, ge=1, le=4)
+    # Limited-overs engine: one innings per side (multi-day 4-innings formats are not supported)
+    total_innings: int = Field(2, ge=1, le=2)
     toss_winner_team_id: Optional[uuid.UUID] = None
     toss_decision: Optional[TossDecision] = None
     batting_team_id: Optional[uuid.UUID] = None
@@ -34,6 +35,16 @@ class CricketBallEventCreate(BaseModel):
     fielder_id: Optional[uuid.UUID] = None
     incoming_batsman_id: Optional[uuid.UUID] = None
     next_bowler_id: Optional[uuid.UUID] = None
+
+
+class CricketInningsStart(BaseModel):
+    striker_id: uuid.UUID
+    non_striker_id: uuid.UUID
+    bowler_id: uuid.UUID
+
+
+class CricketBowlerChange(BaseModel):
+    bowler_id: uuid.UUID
 
 
 class CricketBallEventRead(BaseModel):
@@ -113,6 +124,12 @@ class CricketLiveScoreRead(BaseModel):
     is_innings_completed: bool
     is_match_completed: bool
     match_result: Optional[str] = None
+    # Scorer workflow hints
+    is_configured: bool = False
+    wide_penalty_runs: int = 1
+    no_ball_penalty_runs: int = 1
+    awaiting_next_innings: bool = False
+    awaiting_next_bowler: bool = False
 
 
 class CricketBattingScorecardEntry(BaseModel):

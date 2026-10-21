@@ -87,3 +87,4 @@ class FootballLiveScoreRead(BaseModel):
     team_b_events: List[FootballEventRead]
     is_match_completed: bool
     final_result: Optional[str] = None
+    is_configured: bool = True

@@ -24,6 +24,8 @@ from app.modules.cricket.repository import CricketRepository
 from app.modules.cricket.schemas import (
     CricketMatchConfigCreate,
     CricketBallEventCreate,
+    CricketInningsStart,
+    CricketBowlerChange,
     CricketLiveScoreRead,
     CricketLiveBatsman,
     CricketLiveBowler,
@@ -39,6 +41,38 @@ from app.modules.notifications.models import NotificationType
 from app.modules.notifications.service import NotificationService
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
+
+
+# Dismissals that are possible off each kind of extra (MCC Laws 21.18, 22.1.1, 24, 25)
+_ALLOWED_DISMISSALS_ON_EXTRA: Dict[ExtrasType, set] = {
+    ExtrasType.WIDE: {DismissalType.STUMPED, DismissalType.RUN_OUT, DismissalType.HIT_WICKET, DismissalType.RETIRED_HURT},
+    ExtrasType.NO_BALL: {DismissalType.RUN_OUT, DismissalType.RETIRED_HURT},
+    ExtrasType.BYE: {DismissalType.RUN_OUT, DismissalType.RETIRED_HURT},
+    ExtrasType.LEG_BYE: {DismissalType.RUN_OUT, DismissalType.RETIRED_HURT},
+}
+
+# Extras that are not charged to the bowler's figures
+_NON_BOWLER_EXTRAS = {ExtrasType.BYE, ExtrasType.LEG_BYE, ExtrasType.PENALTY}
+
+
+def _counts_as_wicket(ball) -> bool:
+    """Retired hurt removes a batsman without costing the side a wicket."""
+    return ball.is_wicket and ball.dismissal_type != DismissalType.RETIRED_HURT
+
+
+def _runs_conceded_by_bowler(ball) -> int:
+    if ball.extras_type in _NON_BOWLER_EXTRAS:
+        return ball.runs_off_bat
+    return ball.runs_off_bat + ball.extras_runs
+
+
+def _dismissal_text(ball) -> str:
+    if ball.dismissal_type == DismissalType.RUN_OUT:
+        return "run out"
+    if ball.dismissal_type == DismissalType.RETIRED_HURT:
+        return "retired hurt"
+    dtype = ball.dismissal_type.value.lower().replace("_", " ") if ball.dismissal_type else "out"
+    return f"{dtype} b {ball.bowler.full_name}"
 
 
 class CricketScoringService:
@@ -97,11 +131,12 @@ class CricketScoringService:
         if not current_innings:
             all_innings = await self.cricket_repo.get_all_innings(match_id)
             if not all_innings:
+                batting_team_id, bowling_team_id = self._resolve_first_innings_teams(match, payload)
                 await self.cricket_repo.create_innings(
                     match_id=match_id,
                     innings_number=1,
-                    batting_team_id=payload.batting_team_id,
-                    bowling_team_id=payload.bowling_team_id,
+                    batting_team_id=batting_team_id,
+                    bowling_team_id=bowling_team_id,
                     striker_id=payload.opening_striker_id,
                     non_striker_id=payload.opening_non_striker_id,
                     bowler_id=payload.opening_bowler_id,
@@ -110,6 +145,33 @@ class CricketScoringService:
 
         await self.session.commit()
         return config
+
+    @staticmethod
+    def _resolve_first_innings_teams(
+        match: Match, payload: CricketMatchConfigCreate
+    ) -> Tuple[Optional[uuid.UUID], Optional[uuid.UUID]]:
+        """Work out which side bats first: explicit choice, then the toss, then the host team."""
+        sides = [t for t in (match.host_team_id, match.opposing_team_id) if t]
+
+        def other(team_id: Optional[uuid.UUID]) -> Optional[uuid.UUID]:
+            return next((t for t in sides if t != team_id), None)
+
+        for team_id in (payload.batting_team_id, payload.bowling_team_id, payload.toss_winner_team_id):
+            if team_id and sides and team_id not in sides:
+                raise AppException(400, "INVALID_TEAM", "Teams must be the host or opposing team of this match.")
+
+        if payload.batting_team_id:
+            return payload.batting_team_id, payload.bowling_team_id or other(payload.batting_team_id)
+        if payload.bowling_team_id:
+            return other(payload.bowling_team_id), payload.bowling_team_id
+        if payload.toss_winner_team_id and payload.toss_decision:
+            winner = payload.toss_winner_team_id
+            if payload.toss_decision == TossDecision.BAT:
+                return winner, other(winner)
+            return other(winner), winner
+        if len(sides) == 2:
+            return match.host_team_id, match.opposing_team_id
+        return None, None
 
     async def record_ball_delivery(
         self,
@@ -137,6 +199,8 @@ class CricketScoringService:
 
             if not innings.current_striker_id or not innings.current_non_striker_id or not innings.current_bowler_id:
                 raise AppException(400, "MISSING_PLAYERS", "Active striker, non-striker, and bowler must be set.")
+
+            self._validate_delivery(payload, config)
 
             # Determine delivery legality based on standard rules vs casual re-ball settings
             is_legal = True
@@ -197,7 +261,8 @@ class CricketScoringService:
 
             # Handle Wickets & incoming batsman
             if payload.is_wicket:
-                innings.total_wickets += 1
+                if _counts_as_wicket(payload):
+                    innings.total_wickets += 1
                 dismissed_id = payload.dismissed_player_id or innings.current_striker_id
                 
                 # If not all out, incoming batsman replaces dismissed batsman
@@ -209,10 +274,8 @@ class CricketScoringService:
                     else:
                         innings.current_non_striker_id = payload.incoming_batsman_id
 
-            # Strike rotation:
-            # Odd runs rotated on the delivery (e.g. 1, 3 runs)
-            runs_for_rotation = payload.runs_off_bat if payload.extras_type == ExtrasType.NONE else total_runs_this_ball
-            if runs_for_rotation % 2 != 0:
+            # Strike rotation: odd runs physically run between the wickets swap ends
+            if self._runs_run_between_wickets(payload, config) % 2 != 0:
                 innings.current_striker_id, innings.current_non_striker_id = (
                     innings.current_non_striker_id,
                     innings.current_striker_id,
@@ -237,26 +300,9 @@ class CricketScoringService:
             if is_all_out or is_overs_finished or is_target_chased:
                 innings.is_completed = True
 
-                # If this was Innings 1, prepare Innings 2 target
-                if innings.innings_number == 1 and config.total_innings >= 2:
-                    # Target for 2nd innings is 1st innings total runs + 1
-                    target = innings.total_runs + 1
-                    # Check if Innings 2 already exists
-                    all_innings = await self.cricket_repo.get_all_innings(match_id)
-                    innings_2 = next((inn for inn in all_innings if inn.innings_number == 2), None)
-                    if not innings_2 and payload.incoming_batsman_id and payload.next_bowler_id:
-                        # Automatically spin up Innings 2 if players provided
-                        await self.cricket_repo.create_innings(
-                            match_id=match_id,
-                            innings_number=2,
-                            batting_team_id=innings.bowling_team_id,
-                            bowling_team_id=innings.batting_team_id,
-                            striker_id=payload.incoming_batsman_id,
-                            non_striker_id=innings.current_non_striker_id or payload.incoming_batsman_id,
-                            bowler_id=payload.next_bowler_id,
-                            target_runs=target,
-                        )
-                elif innings.innings_number >= config.total_innings or is_target_chased:
+                # If more innings remain, the scorer starts the next one explicitly via
+                # start_next_innings() with the new batting side's openers and bowler.
+                if innings.innings_number >= config.total_innings or is_target_chased:
                     # Match is officially completed!
                     match.status = MatchStatus.COMPLETED
                     confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED]
@@ -269,6 +315,114 @@ class CricketScoringService:
                             data={"match_id": str(match.id)},
                         )
 
+            await self.session.commit()
+            return await self.get_live_scoreboard(match_id)
+
+    @staticmethod
+    def _validate_delivery(payload: CricketBallEventCreate, config: CricketMatchConfig) -> None:
+        if payload.extras_type == ExtrasType.WIDE and payload.extras_runs < config.wide_penalty_runs:
+            raise AppException(
+                400, "INVALID_EXTRAS", f"A wide is worth at least {config.wide_penalty_runs} run(s) in this match."
+            )
+        if payload.extras_type == ExtrasType.NO_BALL and payload.extras_runs < config.no_ball_penalty_runs:
+            raise AppException(
+                400, "INVALID_EXTRAS", f"A no-ball is worth at least {config.no_ball_penalty_runs} run(s) in this match."
+            )
+        if payload.is_wicket and payload.dismissal_type:
+            allowed = _ALLOWED_DISMISSALS_ON_EXTRA.get(payload.extras_type)
+            if allowed is not None and payload.dismissal_type not in allowed:
+                extra = payload.extras_type.value.replace("_", "-").lower()
+                dismissal = payload.dismissal_type.value.replace("_", " ").lower()
+                raise AppException(400, "INVALID_DISMISSAL", f"A batsman cannot be out {dismissal} off a {extra}.")
+
+    @staticmethod
+    def _runs_run_between_wickets(payload: CricketBallEventCreate, config: CricketMatchConfig) -> int:
+        """Runs the batsmen actually ran, excluding the wide/no-ball penalty run.
+
+        `extras_runs` on a wide or no-ball includes the configured penalty, so only
+        the remainder was run. Byes and leg-byes are entirely run; penalty extras never are.
+        """
+        if payload.extras_type == ExtrasType.WIDE:
+            return max(0, payload.extras_runs - config.wide_penalty_runs)
+        if payload.extras_type == ExtrasType.NO_BALL:
+            return payload.runs_off_bat + max(0, payload.extras_runs - config.no_ball_penalty_runs)
+        if payload.extras_type in (ExtrasType.BYE, ExtrasType.LEG_BYE):
+            return payload.runs_off_bat + payload.extras_runs
+        if payload.extras_type == ExtrasType.PENALTY:
+            return payload.runs_off_bat
+        return payload.runs_off_bat
+
+    async def start_next_innings(
+        self,
+        match_id: uuid.UUID,
+        user: User,
+        payload: CricketInningsStart,
+    ) -> CricketLiveScoreRead:
+        async with _cricket_match_locks[match_id]:
+            match = await self.match_repo.get_by_id(match_id)
+            if not match:
+                raise EntityNotFoundException("Match", match_id)
+
+            config = await self.cricket_repo.get_config(match_id)
+            if not config:
+                raise AppException(400, "CONFIG_REQUIRED", "Cricket match configuration must be initialized before scoring.")
+
+            await self.verify_scorekeeper(match, user, config)
+
+            if match.status == MatchStatus.COMPLETED:
+                raise AppException(400, "MATCH_COMPLETED", "This match has already concluded.")
+
+            all_innings = await self.cricket_repo.get_all_innings(match_id)
+            if not all_innings:
+                raise AppException(400, "NO_INNINGS", "The first innings has not been started yet.")
+
+            previous = all_innings[-1]
+            if not previous.is_completed:
+                raise AppException(400, "INNINGS_IN_PROGRESS", "The current innings must be completed before starting the next one.")
+
+            next_number = previous.innings_number + 1
+            if next_number > config.total_innings:
+                raise AppException(400, "NO_MORE_INNINGS", "All innings for this match have already been played.")
+
+            if payload.striker_id == payload.non_striker_id:
+                raise AppException(400, "INVALID_OPENERS", "Striker and non-striker must be different players.")
+
+            await self.cricket_repo.create_innings(
+                match_id=match_id,
+                innings_number=next_number,
+                batting_team_id=previous.bowling_team_id,
+                bowling_team_id=previous.batting_team_id,
+                striker_id=payload.striker_id,
+                non_striker_id=payload.non_striker_id,
+                bowler_id=payload.bowler_id,
+                # Chasing side needs one more than the side that batted first
+                target_runs=previous.total_runs + 1 if next_number == config.total_innings else None,
+            )
+            await self.session.commit()
+            return await self.get_live_scoreboard(match_id)
+
+    async def change_bowler(
+        self,
+        match_id: uuid.UUID,
+        user: User,
+        payload: CricketBowlerChange,
+    ) -> CricketLiveScoreRead:
+        async with _cricket_match_locks[match_id]:
+            match = await self.match_repo.get_by_id(match_id)
+            if not match:
+                raise EntityNotFoundException("Match", match_id)
+
+            config = await self.cricket_repo.get_config(match_id)
+            await self.verify_scorekeeper(match, user, config)
+
+            innings = await self.cricket_repo.get_current_innings(match_id)
+            if not innings or innings.is_completed:
+                raise AppException(400, "NO_ACTIVE_INNINGS", "There is no active innings to change the bowler for.")
+
+            if payload.bowler_id in (innings.current_striker_id, innings.current_non_striker_id):
+                raise AppException(400, "INVALID_BOWLER", "A batsman at the crease cannot bowl.")
+
+            innings.current_bowler_id = payload.bowler_id
             await self.session.commit()
             return await self.get_live_scoreboard(match_id)
 
@@ -313,7 +467,7 @@ class CricketScoringService:
             total_runs += (b.runs_off_bat + b.extras_runs)
             if b.is_legal_delivery:
                 legal_balls += 1
-            if b.is_wicket:
+            if _counts_as_wicket(b):
                 total_wickets += 1
             if b.extras_type == ExtrasType.WIDE:
                 wides += b.extras_runs
@@ -362,6 +516,7 @@ class CricketScoringService:
             # Uninitialized match
             return CricketLiveScoreRead(
                 match_id=match_id,
+                is_configured=config is not None,
                 innings_number=1,
                 total_runs=0,
                 total_wickets=0,
@@ -451,7 +606,7 @@ class CricketScoringService:
             b_legal, b_runs, b_wkts = 0, 0, 0
             for b in active_balls:
                 if b.bowler_id == bowler_user.id:
-                    b_runs += (b.runs_off_bat + b.extras_runs)
+                    b_runs += _runs_conceded_by_bowler(b)
                     if b.is_legal_delivery:
                         b_legal += 1
                     if b.is_wicket and b.dismissal_type not in [DismissalType.RUN_OUT, DismissalType.RETIRED_HURT]:
@@ -501,25 +656,41 @@ class CricketScoringService:
         match_result: Optional[str] = None
         is_match_done = match.status == MatchStatus.COMPLETED
 
+        # Scorer prompts: next innings to start, or a new bowler after an over ends
+        awaiting_next_innings = (
+            active_innings.is_completed
+            and not is_match_done
+            and config is not None
+            and active_innings.innings_number < config.total_innings
+        )
+        last_ball = active_balls[-1] if active_balls else None
+        awaiting_next_bowler = (
+            not active_innings.is_completed
+            and last_ball is not None
+            and last_ball.is_legal_delivery
+            and active_innings.total_legal_balls > 0
+            and active_innings.total_legal_balls % 6 == 0
+            and last_ball.bowler_id == active_innings.current_bowler_id
+        )
+
         if is_match_done and len(all_innings) >= 2:
-            inn1 = all_innings[0]
             inn2 = all_innings[1]
             if inn2.total_runs >= inn2.target_runs:
                 wkts_left = max_wickets - inn2.total_wickets
-                team_name = match.opposing_team.name if match.opposing_team else "Chasing Team"
-                match_result = f"{team_name} won by {wkts_left} wickets"
+                team_name = self._team_name(match, inn2.batting_team_id) or "Chasing Team"
+                match_result = f"{team_name} won by {wkts_left} {'wicket' if wkts_left == 1 else 'wickets'}"
             elif inn2.total_runs < (inn2.target_runs - 1):
                 run_diff = (inn2.target_runs - 1) - inn2.total_runs
-                team_name = match.host_team.name if match.host_team else "Defending Team"
-                match_result = f"{team_name} won by {run_diff} runs"
+                team_name = self._team_name(match, inn2.bowling_team_id) or "Defending Team"
+                match_result = f"{team_name} won by {run_diff} {'run' if run_diff == 1 else 'runs'}"
             else:
                 match_result = "Match Tied"
 
         return CricketLiveScoreRead(
             match_id=match_id,
             innings_number=active_innings.innings_number,
-            batting_team_name=match.host_team.name if active_innings.innings_number == 1 and match.host_team else None,
-            bowling_team_name=match.opposing_team.name if active_innings.innings_number == 1 and match.opposing_team else None,
+            batting_team_name=self._team_name(match, active_innings.batting_team_id),
+            bowling_team_name=self._team_name(match, active_innings.bowling_team_id),
             total_runs=active_innings.total_runs,
             total_wickets=active_innings.total_wickets,
             overs_completed=overs_str,
@@ -536,7 +707,19 @@ class CricketScoringService:
             is_innings_completed=active_innings.is_completed,
             is_match_completed=is_match_done,
             match_result=match_result,
+            is_configured=config is not None,
+            wide_penalty_runs=config.wide_penalty_runs if config else 1,
+            no_ball_penalty_runs=config.no_ball_penalty_runs if config else 1,
+            awaiting_next_innings=awaiting_next_innings,
+            awaiting_next_bowler=awaiting_next_bowler,
         )
+
+    @staticmethod
+    def _team_name(match: Match, team_id: Optional[uuid.UUID]) -> Optional[str]:
+        for team in (match.host_team, match.opposing_team):
+            if team and team.id == team_id:
+                return team.name
+        return None
 
     async def get_full_scorecard(self, match_id: uuid.UUID) -> CricketFullScorecardRead:
         match = await self.match_repo.get_by_id(match_id)
@@ -578,8 +761,7 @@ class CricketScoringService:
                 if b.is_wicket:
                     d_id = b.dismissed_player_id or b.striker_id
                     if d_id in batsman_map:
-                        dtype = b.dismissal_type.value.lower() if b.dismissal_type else "out"
-                        batsman_map[d_id]["dismissal"] = f"{dtype} b {b.bowler.full_name}"
+                        batsman_map[d_id]["dismissal"] = _dismissal_text(b)
 
             batting_entries = [
                 CricketBattingScorecardEntry(
@@ -610,7 +792,7 @@ class CricketScoringService:
                     }
 
                 if b.bowler_id in bowler_map:
-                    bowler_map[b.bowler_id]["runs"] += (b.runs_off_bat + b.extras_runs)
+                    bowler_map[b.bowler_id]["runs"] += _runs_conceded_by_bowler(b)
                     if b.is_legal_delivery:
                         bowler_map[b.bowler_id]["legal_balls"] += 1
                     if b.is_wicket and b.dismissal_type not in [DismissalType.RUN_OUT, DismissalType.RETIRED_HURT]:
@@ -639,8 +821,8 @@ class CricketScoringService:
             innings_cards.append(
                 CricketInningsScorecardRead(
                     innings_number=inn.innings_number,
-                    batting_team_name=match.host_team.name if inn.innings_number == 1 and match.host_team else None,
-                    bowling_team_name=match.opposing_team.name if inn.innings_number == 1 and match.opposing_team else None,
+                    batting_team_name=self._team_name(match, inn.batting_team_id),
+                    bowling_team_name=self._team_name(match, inn.bowling_team_id),
                     total_runs=inn.total_runs,
                     total_wickets=inn.total_wickets,
                     overs=f"{inn.total_legal_balls // 6}.{inn.total_legal_balls % 6}",

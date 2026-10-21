@@ -413,6 +413,7 @@ class FootballScoringService:
                 team_a_events=[],
                 team_b_events=[],
                 is_match_completed=(match.status == MatchStatus.COMPLETED),
+                is_configured=False,
             )
 
         clock = await self.football_repo.get_or_create_clock(match_id)

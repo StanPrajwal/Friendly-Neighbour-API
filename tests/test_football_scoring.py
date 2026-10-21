@@ -64,6 +64,10 @@ async def test_football_match_config(client: AsyncClient, football_match_setup):
     match = football_match_setup["match"]
     headers = football_match_setup["org_headers"]
 
+    # Before configuration the scoreboard says so, so the UI can offer setup
+    before = (await client.get(f"/api/v1/matches/{match['id']}/football/live")).json()
+    assert before["is_configured"] is False
+
     config_resp = await client.post(
         f"/api/v1/matches/{match['id']}/football/config",
         headers=headers,
@@ -86,6 +90,7 @@ async def test_football_match_config(client: AsyncClient, football_match_setup):
     assert data["team_b_score"] == 0
     assert data["clock"]["period"] == "PRE_MATCH"
     assert data["clock"]["status"] == "STOPPED"
+    assert data["is_configured"] is True
 
 
 @pytest.mark.asyncio

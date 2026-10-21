@@ -7,6 +7,8 @@ from app.core.websocket import cricket_ws_manager
 from app.modules.cricket.schemas import (
     CricketMatchConfigCreate,
     CricketBallEventCreate,
+    CricketInningsStart,
+    CricketBowlerChange,
     CricketLiveScoreRead,
     CricketFullScorecardRead,
 )
@@ -49,6 +51,42 @@ async def record_delivery(
 ):
     service = CricketScoringService(db)
     live_score = await service.record_ball_delivery(match_id, current_user, payload)
+    await cricket_ws_manager.broadcast_score(match_id, live_score.model_dump(mode="json"))
+    return live_score
+
+
+@router.post(
+    "/matches/{match_id}/cricket/innings",
+    response_model=CricketLiveScoreRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Start the next innings with the new batting side's openers and bowler",
+)
+async def start_next_innings(
+    match_id: uuid.UUID,
+    payload: CricketInningsStart,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = CricketScoringService(db)
+    live_score = await service.start_next_innings(match_id, current_user, payload)
+    await cricket_ws_manager.broadcast_score(match_id, live_score.model_dump(mode="json"))
+    return live_score
+
+
+@router.put(
+    "/matches/{match_id}/cricket/bowler",
+    response_model=CricketLiveScoreRead,
+    status_code=status.HTTP_200_OK,
+    summary="Change the current bowler (e.g. at the start of a new over)",
+)
+async def change_bowler(
+    match_id: uuid.UUID,
+    payload: CricketBowlerChange,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = CricketScoringService(db)
+    live_score = await service.change_bowler(match_id, current_user, payload)
     await cricket_ws_manager.broadcast_score(match_id, live_score.model_dump(mode="json"))
     return live_score
 
