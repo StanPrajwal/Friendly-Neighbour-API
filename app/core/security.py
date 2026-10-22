@@ -4,15 +4,23 @@ import bcrypt
 import jwt
 from app.core.config import settings
 
+# bcrypt only uses the first 72 bytes and the bcrypt package raises on longer input
+BCRYPT_MAX_PASSWORD_BYTES = 72
+
 
 def hash_password(password: str) -> str:
     """Hash a plaintext password using bcrypt."""
+    if len(password.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES:
+        raise ValueError(f"Password must be at most {BCRYPT_MAX_PASSWORD_BYTES} bytes")
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a plaintext password against a stored bcrypt hash."""
+    if len(plain_password.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES:
+        # No stored password can be this long, so it cannot match
+        return False
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 

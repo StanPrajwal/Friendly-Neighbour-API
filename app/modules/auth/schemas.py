@@ -1,12 +1,22 @@
 from typing import Optional
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.core.security import BCRYPT_MAX_PASSWORD_BYTES
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=8, max_length=128, description="Minimum 8 characters")
+    password: str = Field(..., min_length=8, max_length=72, description="8 to 72 characters")
     full_name: str = Field(..., min_length=2, max_length=128)
     phone: Optional[str] = Field(None, max_length=32)
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, v: str) -> str:
+        # Characters such as emoji take several bytes, so check bytes as well as length
+        if len(v.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES:
+            raise ValueError(f"Password is too long (maximum {BCRYPT_MAX_PASSWORD_BYTES} bytes)")
+        return v
 
 
 class LoginRequest(BaseModel):

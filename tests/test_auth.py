@@ -70,3 +70,40 @@ async def test_self_registration_cannot_choose_privileged_role(client: AsyncClie
     me = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200
     assert me.json()["role"] == "PLAYER"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("password", ["a" * 73, "Pässwörd🏏" * 6])  # 73 ASCII bytes; 60 chars but 90 bytes
+async def test_registration_rejects_passwords_over_72_bytes(client: AsyncClient, password: str):
+    res = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "long.pass@example.com", "password": password, "full_name": "Long Pass"},
+    )
+    # A clear validation error, not a 500 from bcrypt
+    assert res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_registration_accepts_exactly_72_bytes(client: AsyncClient):
+    password = "b" * 72
+    res = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "max.pass@example.com", "password": password, "full_name": "Max Pass"},
+    )
+    assert res.status_code == 201
+
+    login = await client.post("/api/v1/auth/login", json={"email": "max.pass@example.com", "password": password})
+    assert login.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_login_with_overlong_password_is_unauthorized_not_500(client: AsyncClient):
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": "normal.pass@example.com", "password": "Password123!", "full_name": "Normal Pass"},
+    )
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "normal.pass@example.com", "password": "x" * 200},
+    )
+    assert res.status_code == 401
