@@ -91,3 +91,9 @@ def set_user_role():
             await session.commit()
 
     return _set
+
+
+@pytest.fixture
+def session_factory():
+    """The test database's session factory, for code that opens its own sessions."""
+    return TestingSessionLocal

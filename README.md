@@ -32,11 +32,15 @@ python -m venv .venv
 # Linux/macOS:
 source .venv/bin/activate
 
-# Install dependencies
-pip install -r requirements.txt
+# Install dependencies (runtime + local SQLite + test tools)
+pip install -r requirements-dev.txt
+
+# Local settings (ENVIRONMENT=development, SQLite database)
+cp .env.example .env
 ```
 
-### 3. Start Database (Docker)
+### 3. Start Database (optional)
+The default `.env` uses a local SQLite file, so this step is only needed for PostgreSQL:
 ```bash
 docker-compose up -d
 ```
@@ -60,6 +64,47 @@ uvicorn app.main:app --reload --port 8000
 ```bash
 pytest -v
 ```
+
+---
+
+## Deploying
+
+The API needs a long-running server (live scores use WebSockets) and PostgreSQL, so it
+cannot run on Vercel or Netlify functions. Host the API on Render and the UI on Vercel or Netlify.
+
+### 1. API + database on Render
+1. Push this folder to its own GitHub repository.
+2. Render dashboard → **New → Blueprint** → choose the repository. `render.yaml` creates the
+   web service and a PostgreSQL database, sets `ENVIRONMENT=production` and generates `SECRET_KEY`.
+3. When asked for `BACKEND_CORS_ORIGINS`, enter the UI address(es), comma-separated, e.g.
+   `https://friendly-neighbour.vercel.app`. You can fill this in after step 2 below and redeploy.
+4. Check `https://<service>.onrender.com/health` returns `{"status": "ok"}`.
+   Tables are created on first start.
+
+The API refuses to start in production with a default/short `SECRET_KEY` or a SQLite
+`DATABASE_URL`; the error in the Render logs says which. See `.env.production.example` for
+every setting when using another host.
+
+### 2. UI on Vercel or Netlify
+Set `NEXT_PUBLIC_API_URL=https://<service>.onrender.com/api/v1` (see the UI's
+`.env.production.example`) and deploy. Use one UI host if you can: each extra origin has to be
+added to `BACKEND_CORS_ORIGINS`.
+
+### 3. First admin
+Sign-up only creates players. Register your account in the deployed app, then promote it from
+your machine using Render's **External Database URL**:
+```bash
+DATABASE_URL="postgres://..." ENVIRONMENT=production SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+  python -m scripts.make_admin you@example.com
+```
+(`SECRET_KEY` only has to satisfy the startup check here; the script does not sign tokens.)
+
+### Free-tier caveats
+- Free web services sleep after ~15 minutes idle; the first request then takes up to a minute
+  and open live-score connections drop.
+- Free PostgreSQL databases expire after a limited period; check Render's current limits and
+  upgrade before test data matters.
+- Do not run `seed_test_users.py` against production: its demo accounts share a published password.
 
 ---
 
