@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from app.modules.matches.models import MatchType, MatchStatus, ParticipantStatus, ChallengeStatus, RuleMode
-from app.modules.users.schemas import SportRead, UserRead
+from app.modules.users.schemas import PublicUserRead, SportRead
 from app.modules.teams.schemas import TeamRead
 from app.modules.venues.schemas import VenueRead
 
@@ -73,7 +73,7 @@ class MatchParticipantRead(BaseModel):
     team_side: str
     status: ParticipantStatus
     joined_at: datetime
-    user: Optional[UserRead] = None
+    user: Optional[PublicUserRead] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -89,7 +89,7 @@ class MatchRead(MatchBase):
     created_at: datetime
     updated_at: datetime
     sport: Optional[SportRead] = None
-    creator: Optional[UserRead] = None
+    creator: Optional[PublicUserRead] = None
     venue: Optional[VenueRead] = None
     host_team: Optional[TeamRead] = None
     opposing_team: Optional[TeamRead] = None

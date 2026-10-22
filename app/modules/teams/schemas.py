@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from app.modules.teams.models import TeamRole, RequestStatus
-from app.modules.users.schemas import SportRead, UserRead
+from app.modules.users.schemas import PublicUserRead, SportRead
 
 
 class TeamBase(BaseModel):
@@ -32,7 +32,7 @@ class TeamMemberRead(BaseModel):
     user_id: uuid.UUID
     role: TeamRole
     joined_at: datetime
-    user: Optional[UserRead] = None
+    user: Optional[PublicUserRead] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -45,7 +45,7 @@ class TeamRead(TeamBase):
     created_at: datetime
     updated_at: datetime
     sport: Optional[SportRead] = None
-    captain: Optional[UserRead] = None
+    captain: Optional[PublicUserRead] = None
     members: List[TeamMemberRead] = []
     member_count: int = 0
 
@@ -68,8 +68,8 @@ class TeamInvitationRead(BaseModel):
     created_at: datetime
     responded_at: Optional[datetime] = None
     team: Optional[TeamRead] = None
-    inviter: Optional[UserRead] = None
-    invitee: Optional[UserRead] = None
+    inviter: Optional[PublicUserRead] = None
+    invitee: Optional[PublicUserRead] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -88,7 +88,7 @@ class TeamMembershipRequestRead(BaseModel):
     created_at: datetime
     responded_at: Optional[datetime] = None
     team: Optional[TeamRead] = None
-    user: Optional[UserRead] = None
+    user: Optional[PublicUserRead] = None
 
     model_config = ConfigDict(from_attributes=True)
 

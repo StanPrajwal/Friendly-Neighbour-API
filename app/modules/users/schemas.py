@@ -86,3 +86,16 @@ class UserRead(UserBase):
     profile: Optional[PlayerProfileRead] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PublicUserRead(BaseModel):
+    """A user as shown to other people: no email or phone number."""
+
+    id: uuid.UUID
+    full_name: str
+    role: UserRole = UserRole.PLAYER
+    is_active: bool
+    created_at: datetime
+    profile: Optional[PlayerProfileRead] = None
+
+    model_config = ConfigDict(from_attributes=True)

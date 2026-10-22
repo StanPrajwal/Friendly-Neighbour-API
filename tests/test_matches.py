@@ -135,7 +135,7 @@ async def test_automatic_joining_capacity_and_waitlist(client: AsyncClient):
     # Verify Match state: Player 3 is now CONFIRMED
     updated_match = await client.get(f"/api/v1/matches/{match_id}")
     p3_participant = next(
-        p for p in updated_match.json()["participants"] if p["user"]["email"] == "p3@example.com"
+        p for p in updated_match.json()["participants"] if p["user"]["full_name"] == "Player Three"
     )
     assert p3_participant["status"] == "CONFIRMED"
     # Roster remains full (Captain + Player 2 + Player 3)
