@@ -1,7 +1,9 @@
+import secrets
 import uuid
+from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
-from app.core.exceptions import EntityAlreadyExistsException, UnauthorizedException
+from app.core.exceptions import AppException, EntityAlreadyExistsException, UnauthorizedException
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -9,9 +11,22 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.modules.auth.schemas import LoginRequest, RegisterRequest, TokenResponse
+from app.modules.auth.schemas import ClaimGuestRequest, LoginRequest, RegisterRequest, TokenResponse
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
+
+# Placeholder address for guest accounts. Nobody can log in with it: the password
+# is random and never shown to anyone.
+GUEST_EMAIL_DOMAIN = "guests.friendlyneighbour.com"
+
+
+def issue_tokens(user: User) -> TokenResponse:
+    return TokenResponse(
+        access_token=create_access_token(subject=user.id, role=user.role.value),
+        refresh_token=create_refresh_token(subject=user.id),
+        token_type="bearer",
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
 
 
 class AuthService:
@@ -45,6 +60,32 @@ class AuthService:
             token_type="bearer",
             expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         )
+
+    async def create_guest(self, full_name: str, phone: Optional[str] = None) -> User:
+        """Create a guest account. Flushes but does not commit, so the caller's
+        transaction decides whether the guest is kept."""
+        return await self.user_repo.create(
+            email=f"guest-{uuid.uuid4().hex}@{GUEST_EMAIL_DOMAIN}",
+            hashed_password=hash_password(secrets.token_urlsafe(32)),
+            full_name=full_name,
+            phone=phone,
+            role=UserRole.PLAYER,
+            is_guest=True,
+        )
+
+    async def claim_guest(self, user: User, payload: ClaimGuestRequest) -> TokenResponse:
+        if not user.is_guest:
+            raise AppException(400, "NOT_A_GUEST", "This account already has an email and password.")
+
+        existing = await self.user_repo.get_by_email(payload.email)
+        if existing:
+            raise EntityAlreadyExistsException("User", "email", payload.email)
+
+        user.email = payload.email.lower()
+        user.hashed_password = hash_password(payload.password)
+        user.is_guest = False
+        await self.session.commit()
+        return issue_tokens(user)
 
     async def authenticate(self, payload: LoginRequest) -> TokenResponse:
         user = await self.user_repo.get_by_email(payload.email)

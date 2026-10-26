@@ -77,7 +77,7 @@ async def test_snapshot_reports_health_and_request_counts(client: AsyncClient, a
     assert snap["requests"]["total"] == 3
     assert snap["requests"]["by_status_class"]["2xx"] == 2
     assert snap["requests"]["by_status_class"]["4xx"] == 1
-    assert [r["name"] for r in snap["rate_limits"]] == ["auth", "token-refresh", "feedback"]
+    assert [r["name"] for r in snap["rate_limits"]] == ["auth", "token-refresh", "feedback", "guest-join"]
     assert snap["websockets"] == {"total_connections": 0, "matches": []}
     assert snap["recent_errors"] == []
 

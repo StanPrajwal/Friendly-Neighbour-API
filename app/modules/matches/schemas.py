@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.modules.auth.schemas import TokenResponse
 from app.modules.matches.models import MatchType, MatchStatus, ParticipantStatus, ChallengeStatus, RuleMode
 from app.modules.users.schemas import PublicUserRead, SportRead
 from app.modules.teams.schemas import TeamRead
@@ -106,6 +107,26 @@ class MatchJoinResponse(BaseModel):
     participant: MatchParticipantRead
     remaining_slots: int
     match_status: MatchStatus
+
+
+class GuestJoinRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=64)
+    phone: Optional[str] = Field(None, max_length=32)
+
+    @field_validator("full_name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError("Name must be at least 2 characters")
+        return v
+
+
+class GuestJoinResponse(BaseModel):
+    """The join result plus tokens for the new guest account, so the browser can stay signed in."""
+
+    join: MatchJoinResponse
+    tokens: TokenResponse
 
 
 # --- Match Challenges ---

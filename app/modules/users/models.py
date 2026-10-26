@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 import enum
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, Enum, Text, UniqueConstraint
+from sqlalchemy import JSON, String, Boolean, DateTime, Float, ForeignKey, Enum, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator, CHAR
@@ -62,6 +62,9 @@ class User(Base):
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Guests joined a match from a shared link with just a name; their email and
+    # password are placeholders until they claim the account.
+    is_guest: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -120,6 +123,14 @@ class PlayerProfile(Base):
     city: Mapped[str | None] = mapped_column(String(128), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     preferred_side: Mapped[str | None] = mapped_column(String(32), nullable=True)  # e.g., Right-handed, Left-footed
+    # "Let organizers find you": all off until the player opts in
+    is_discoverable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    accepts_match_requests: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    area_label: Mapped[str | None] = mapped_column(String(64), nullable=True)  # e.g. "Koramangala"
+    # Rounded to ~1 km before saving and never shown to anyone; only used for distance
+    home_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    home_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    availability: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -166,6 +177,7 @@ class PlayerSportPreference(Base):
     )
     primary_position: Mapped[str | None] = mapped_column(String(64), nullable=True)
     secondary_position: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    strength_tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)  # keys from strengths.py
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

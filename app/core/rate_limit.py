@@ -75,5 +75,7 @@ class InMemoryRateLimiter:
 auth_rate_limiter = InMemoryRateLimiter("auth", requests_per_minute=15)
 refresh_rate_limiter = InMemoryRateLimiter("token-refresh", requests_per_minute=30)
 feedback_rate_limiter = InMemoryRateLimiter("feedback", requests_per_minute=10)
+# Guest joins need no account, so cap them to stop one client filling a match with fake names
+guest_join_rate_limiter = InMemoryRateLimiter("guest-join", requests_per_minute=5)
 
-ALL_RATE_LIMITERS = [auth_rate_limiter, refresh_rate_limiter, feedback_rate_limiter]
+ALL_RATE_LIMITERS = [auth_rate_limiter, refresh_rate_limiter, feedback_rate_limiter, guest_join_rate_limiter]

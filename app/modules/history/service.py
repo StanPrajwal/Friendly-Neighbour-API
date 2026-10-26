@@ -1,17 +1,11 @@
 import uuid
 from typing import List, Optional
-from sqlalchemy import select, and_, or_, func, case
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import EntityNotFoundException
-from app.modules.cricket.models import (
-    CricketBallEvent,
-    CricketInnings,
-    CricketMatchConfig,
-    DismissalType,
-    ExtrasType,
-)
+from app.modules.cricket.models import CricketInnings
 from app.modules.football.models import (
     FootballEventType,
     FootballMatchConfig,
@@ -19,14 +13,22 @@ from app.modules.football.models import (
     TeamSide,
 )
 from app.modules.history.schemas import (
-    CricketPlayerStats,
-    FootballPlayerStats,
+    MatchPlayerStatLine,
+    MatchPlayerStatsRead,
     PlayerCareerStatsRead,
     PlayerMatchHistoryItem,
     TeamMatchHistoryItem,
     TeamPerformanceStatsRead,
 )
 from app.modules.matches.models import Match, MatchParticipant, MatchStatus, ParticipantStatus
+from app.modules.stats.aggregate import (
+    distinct_formats,
+    filter_rows,
+    match_line,
+    summarize_cricket,
+    summarize_football,
+)
+from app.modules.stats.models import PlayerMatchStats
 from app.modules.teams.models import Team
 from app.modules.users.models import User
 
@@ -57,6 +59,13 @@ class HistoryService:
             .order_by(Match.scheduled_start_time.desc())
         )
         rows = (await self.session.execute(stmt)).all()
+
+        stat_rows = {
+            r.match_id: r
+            for r in (
+                await self.session.execute(select(PlayerMatchStats).where(PlayerMatchStats.user_id == user_id))
+            ).scalars()
+        }
 
         results: List[PlayerMatchHistoryItem] = []
         for match, participant in rows:
@@ -133,170 +142,64 @@ class HistoryService:
                     score_summary=score_summary,
                     final_result=final_result,
                     has_scorecard=has_scorecard,
+                    player_line=match_line(stat_rows[match.id]) if match.id in stat_rows else None,
+                    performance_rating=stat_rows[match.id].performance_rating if match.id in stat_rows else None,
                 )
             )
 
         return results
 
-    async def get_player_career_stats(self, user_id: uuid.UUID) -> PlayerCareerStatsRead:
+    async def get_player_career_stats(
+        self,
+        user_id: uuid.UUID,
+        match_format: Optional[str] = None,
+        period: str = "all",
+    ) -> PlayerCareerStatsRead:
+        """Career numbers summed from per-match stat rows (completed matches only)."""
         user = await self.session.get(User, user_id)
         if not user:
             raise EntityNotFoundException("User", user_id)
 
-        # 1. Cricket Stats (ONLY from COMPLETED matches)
-        cricket_matches_stmt = (
-            select(func.count(Match.id.distinct()))
-            .join(MatchParticipant, Match.id == MatchParticipant.match_id)
-            .join(Match.sport)
-            .where(
-                MatchParticipant.user_id == user_id,
-                MatchParticipant.status == ParticipantStatus.CONFIRMED,
-                Match.status == MatchStatus.COMPLETED,
-                Match.sport.has(slug="cricket"),
-            )
-        )
-        cricket_matches_played = (await self.session.execute(cricket_matches_stmt)).scalar() or 0
-
-        # Cricket batting stats
-        batting_stmt = (
-            select(
-                func.count(CricketBallEvent.id.distinct()),
-                func.sum(CricketBallEvent.runs_off_bat),
-                func.sum(case((CricketBallEvent.runs_off_bat == 4, 1), else_=0)),
-                func.sum(case((CricketBallEvent.runs_off_bat == 6, 1), else_=0)),
-            )
-            .join(Match, CricketBallEvent.match_id == Match.id)
-            .where(
-                CricketBallEvent.striker_id == user_id,
-                CricketBallEvent.is_undone.is_(False),
-                Match.status == MatchStatus.COMPLETED,
-            )
-        )
-        balls_faced, total_runs, fours, sixes = (await self.session.execute(batting_stmt)).one()
-        balls_faced = balls_faced or 0
-        total_runs = total_runs or 0
-        fours = fours or 0
-        sixes = sixes or 0
-        strike_rate = round((total_runs / balls_faced * 100), 2) if balls_faced > 0 else 0.0
-
-        # Innings batted
-        innings_batted_stmt = (
-            select(func.count(CricketBallEvent.innings_id.distinct()))
-            .join(Match, CricketBallEvent.match_id == Match.id)
-            .where(
-                CricketBallEvent.striker_id == user_id,
-                CricketBallEvent.is_undone.is_(False),
-                Match.status == MatchStatus.COMPLETED,
-            )
-        )
-        innings_batted = (await self.session.execute(innings_batted_stmt)).scalar() or 0
-
-        # Bowling stats
-        bowling_stmt = (
-            select(
-                func.count(case((CricketBallEvent.is_legal_delivery.is_(True), 1), else_=None)),
-                func.sum(
-                    case(
-                        (
-                            and_(
-                                CricketBallEvent.is_wicket.is_(True),
-                                CricketBallEvent.dismissal_type.not_in([DismissalType.RUN_OUT, DismissalType.RETIRED_HURT]),
-                            ),
-                            1,
-                        ),
-                        else_=0,
-                    )
-                ),
-                func.sum(CricketBallEvent.runs_off_bat + CricketBallEvent.extras_runs),
-            )
-            .join(Match, CricketBallEvent.match_id == Match.id)
-            .where(
-                CricketBallEvent.bowler_id == user_id,
-                CricketBallEvent.is_undone.is_(False),
-                Match.status == MatchStatus.COMPLETED,
-            )
-        )
-        legal_balls, wickets, runs_conceded = (await self.session.execute(bowling_stmt)).one()
-        legal_balls = legal_balls or 0
-        wickets = wickets or 0
-        runs_conceded = runs_conceded or 0
-        overs_bowled = round(legal_balls / 6, 1)
-        economy = round((runs_conceded / (legal_balls / 6)), 2) if legal_balls > 0 else 0.0
-
-        cricket_stats = CricketPlayerStats(
-            matches_played=cricket_matches_played,
-            innings_batted=innings_batted,
-            total_runs=total_runs,
-            balls_faced=balls_faced,
-            strike_rate=strike_rate,
-            fours=fours,
-            sixes=sixes,
-            highest_score=total_runs,  # career runs
-            overs_bowled=overs_bowled,
-            wickets_taken=wickets,
-            runs_conceded=runs_conceded,
-            bowling_economy=economy,
-        )
-
-        # 2. Football Stats (ONLY from COMPLETED matches)
-        fb_matches_stmt = (
-            select(func.count(Match.id.distinct()))
-            .join(MatchParticipant, Match.id == MatchParticipant.match_id)
-            .join(Match.sport)
-            .where(
-                MatchParticipant.user_id == user_id,
-                MatchParticipant.status == ParticipantStatus.CONFIRMED,
-                Match.status == MatchStatus.COMPLETED,
-                Match.sport.has(slug="football"),
-            )
-        )
-        fb_matches_played = (await self.session.execute(fb_matches_stmt)).scalar() or 0
-
-        # Football events
-        fb_events_stmt = (
-            select(
-                func.sum(case((FootballMatchEvent.event_type == FootballEventType.GOAL, 1), else_=0)),
-                func.sum(case((FootballMatchEvent.event_type == FootballEventType.OWN_GOAL, 1), else_=0)),
-                func.sum(case((FootballMatchEvent.event_type == FootballEventType.YELLOW_CARD, 1), else_=0)),
-                func.sum(case((FootballMatchEvent.event_type == FootballEventType.RED_CARD, 1), else_=0)),
-            )
-            .join(Match, FootballMatchEvent.match_id == Match.id)
-            .where(
-                FootballMatchEvent.player_id == user_id,
-                FootballMatchEvent.is_undone.is_(False),
-                Match.status == MatchStatus.COMPLETED,
-            )
-        )
-        goals, own_goals, yellow_cards, red_cards = (await self.session.execute(fb_events_stmt)).one()
-
-        # Substitutions in
-        sub_in_stmt = (
-            select(func.count(FootballMatchEvent.id))
-            .join(Match, FootballMatchEvent.match_id == Match.id)
-            .where(
-                FootballMatchEvent.secondary_player_id == user_id,
-                FootballMatchEvent.event_type == FootballEventType.SUBSTITUTION,
-                FootballMatchEvent.is_undone.is_(False),
-                Match.status == MatchStatus.COMPLETED,
-            )
-        )
-        subs_in = (await self.session.execute(sub_in_stmt)).scalar() or 0
-
-        football_stats = FootballPlayerStats(
-            matches_played=fb_matches_played,
-            goals=goals or 0,
-            own_goals=own_goals or 0,
-            yellow_cards=yellow_cards or 0,
-            red_cards=red_cards or 0,
-            substitutions_in=subs_in,
-        )
+        rows = (
+            await self.session.execute(select(PlayerMatchStats).where(PlayerMatchStats.user_id == user_id))
+        ).scalars().all()
+        by_sport = {
+            sport: [r for r in rows if r.sport_slug == sport] for sport in ("cricket", "football")
+        }
 
         return PlayerCareerStatsRead(
             user_id=user.id,
             user_name=user.full_name,
-            cricket=cricket_stats,
-            football=football_stats,
+            match_format=match_format,
+            period=period,
+            formats={sport: distinct_formats(sport_rows) for sport, sport_rows in by_sport.items()},
+            cricket=summarize_cricket(filter_rows(by_sport["cricket"], match_format, period)),
+            football=summarize_football(filter_rows(by_sport["football"], match_format, period)),
         )
+
+    async def get_match_player_stats(self, match_id: uuid.UUID) -> MatchPlayerStatsRead:
+        if not await self.session.get(Match, match_id):
+            raise EntityNotFoundException("Match", match_id)
+        rows = (
+            await self.session.execute(
+                select(PlayerMatchStats, User.full_name)
+                .join(User, User.id == PlayerMatchStats.user_id)
+                .where(PlayerMatchStats.match_id == match_id)
+            )
+        ).all()
+        players = [
+            MatchPlayerStatLine(
+                user_id=row.user_id,
+                full_name=name,
+                line=match_line(row),
+                performance_rating=row.performance_rating,
+            )
+            for row, name in rows
+        ]
+        # Best rated first; unrated players (nothing recorded) go last, by name
+        players.sort(key=lambda p: (p.performance_rating is None, -(p.performance_rating or 0), p.full_name))
+        top = players[0] if players and players[0].performance_rating is not None else None
+        return MatchPlayerStatsRead(match_id=match_id, player_of_the_match=top, players=players)
 
     async def get_team_match_history(self, team_id: uuid.UUID) -> List[TeamMatchHistoryItem]:
         team = await self.session.get(Team, team_id)
@@ -325,7 +228,7 @@ class HistoryService:
             if m.status == MatchStatus.CANCELLED:
                 result_label = "CANCELLED"
             elif m.status == MatchStatus.COMPLETED:
-                result_label = m.result_summary or "COMPLETED"
+                result_label = "COMPLETED"
 
             items.append(
                 TeamMatchHistoryItem(

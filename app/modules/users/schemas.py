@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from app.modules.users.models import UserRole, SkillLevel
+from app.modules.users.strengths import AVAILABILITY_SLOTS, MAX_STRENGTH_TAGS
 
 
 # --- Sport Schemas ---
@@ -24,12 +25,27 @@ class SportRead(SportBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class StrengthTagRead(BaseModel):
+    key: str
+    label: str
+
+
 # --- Player Sport Preference Schemas ---
 class PlayerSportPreferenceCreate(BaseModel):
     sport_id: uuid.UUID
     skill_level: SkillLevel = SkillLevel.INTERMEDIATE
     primary_position: Optional[str] = Field(None, max_length=64)
     secondary_position: Optional[str] = Field(None, max_length=64)
+    # Keys from app.modules.users.strengths; checked against the sport in ProfileService
+    strength_tags: List[str] = Field(default_factory=list)
+
+    @field_validator("strength_tags")
+    @classmethod
+    def at_most_three(cls, v: List[str]) -> List[str]:
+        v = list(dict.fromkeys(v))  # drop duplicates, keep order
+        if len(v) > MAX_STRENGTH_TAGS:
+            raise ValueError(f"Pick at most {MAX_STRENGTH_TAGS} strengths per sport")
+        return v
 
 
 class PlayerSportPreferenceRead(BaseModel):
@@ -38,6 +54,7 @@ class PlayerSportPreferenceRead(BaseModel):
     skill_level: SkillLevel
     primary_position: Optional[str] = None
     secondary_position: Optional[str] = None
+    strength_tags: List[str] = []
     sport: Optional[SportRead] = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -50,20 +67,51 @@ class PlayerProfileUpdate(BaseModel):
     avatar_url: Optional[str] = None
     preferred_side: Optional[str] = None
     sport_preferences: Optional[List[PlayerSportPreferenceCreate]] = None
+    # "Let organizers find you"
+    is_discoverable: Optional[bool] = None
+    accepts_match_requests: Optional[bool] = None
+    area_label: Optional[str] = Field(None, max_length=64)
+    home_lat: Optional[float] = Field(None, ge=-90, le=90)
+    home_lng: Optional[float] = Field(None, ge=-180, le=180)
+    clear_home_location: bool = False
+    availability: Optional[List[str]] = None
+
+    @field_validator("availability")
+    @classmethod
+    def known_slots(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return v
+        unknown = [slot for slot in v if slot not in AVAILABILITY_SLOTS]
+        if unknown:
+            raise ValueError(f"Unknown availability: {unknown}. Use {AVAILABILITY_SLOTS}")
+        return list(dict.fromkeys(v))
 
 
-class PlayerProfileRead(BaseModel):
+class PublicPlayerProfileRead(BaseModel):
+    """A profile as other people see it: no home location."""
+
     id: uuid.UUID
     user_id: uuid.UUID
     bio: Optional[str] = None
     city: Optional[str] = None
     avatar_url: Optional[str] = None
     preferred_side: Optional[str] = None
+    area_label: Optional[str] = None
     sport_preferences: List[PlayerSportPreferenceRead] = []
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PlayerProfileRead(PublicPlayerProfileRead):
+    """The player's own profile, including their findable settings."""
+
+    is_discoverable: bool = False
+    accepts_match_requests: bool = True
+    home_lat: Optional[float] = None
+    home_lng: Optional[float] = None
+    availability: List[str] = []
 
 
 # --- User Schemas ---
@@ -82,6 +130,7 @@ class UserUpdate(BaseModel):
 class UserRead(UserBase):
     id: uuid.UUID
     is_active: bool
+    is_guest: bool = False
     created_at: datetime
     profile: Optional[PlayerProfileRead] = None
 
@@ -96,6 +145,6 @@ class PublicUserRead(BaseModel):
     role: UserRole = UserRole.PLAYER
     is_active: bool
     created_at: datetime
-    profile: Optional[PlayerProfileRead] = None
+    profile: Optional[PublicPlayerProfileRead] = None
 
     model_config = ConfigDict(from_attributes=True)

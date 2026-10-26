@@ -4,8 +4,11 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
+from app.core.rate_limit import guest_join_rate_limiter
 from app.modules.matches.models import MatchType, MatchStatus, ChallengeStatus, RuleMode
 from app.modules.matches.schemas import (
+    GuestJoinRequest,
+    GuestJoinResponse,
     MatchCreate,
     MatchRead,
     MatchUpdate,
@@ -138,6 +141,28 @@ async def join_match(
     """
     service = MatchService(db)
     return await service.join_match(current_user, match_id, team_side=team_side)
+
+
+@router.post(
+    "/matches/{match_id}/guest-join",
+    response_model=GuestJoinResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(guest_join_rate_limiter)],
+    summary="Join from a shared link with just a name (no account needed)",
+)
+async def guest_join_match(
+    match_id: uuid.UUID,
+    payload: GuestJoinRequest,
+    team_side: str = Query("UNASSIGNED"),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Someone opens a WhatsApp invite link and joins with their name.
+    Creates a guest account, joins it like a normal player (same locking and waitlist),
+    and returns tokens so the browser stays signed in as that guest.
+    """
+    service = MatchService(db)
+    return await service.guest_join(match_id, payload, team_side=team_side)
 
 
 @router.post(

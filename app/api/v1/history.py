@@ -1,10 +1,11 @@
 import uuid
-from typing import List
-from fastapi import APIRouter, Depends, status
+from typing import List, Literal, Optional
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
 from app.modules.history.schemas import (
+    MatchPlayerStatsRead,
     PlayerCareerStatsRead,
     PlayerMatchHistoryItem,
     TeamMatchHistoryItem,
@@ -37,10 +38,26 @@ async def get_user_match_history(
 )
 async def get_user_career_stats(
     user_id: uuid.UUID,
+    match_format: Optional[str] = Query(None, max_length=64, description="Only matches of this format, e.g. Box Cricket"),
+    period: Literal["all", "year", "last10"] = Query("all", description="all, this calendar year, or last 10 matches"),
     db: AsyncSession = Depends(get_db),
 ):
     service = HistoryService(db)
-    return await service.get_player_career_stats(user_id)
+    return await service.get_player_career_stats(user_id, match_format=match_format, period=period)
+
+
+@router.get(
+    "/matches/{match_id}/player-stats",
+    response_model=MatchPlayerStatsRead,
+    status_code=status.HTTP_200_OK,
+    summary="Every player's numbers and rating from a completed match, with player of the match",
+)
+async def get_match_player_stats(
+    match_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    service = HistoryService(db)
+    return await service.get_match_player_stats(match_id)
 
 
 @router.get(

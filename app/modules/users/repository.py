@@ -40,6 +40,7 @@ class UserRepository:
         full_name: str,
         phone: Optional[str] = None,
         role: UserRole = UserRole.PLAYER,
+        is_guest: bool = False,
     ) -> User:
         user = User(
             email=email.lower(),
@@ -47,6 +48,7 @@ class UserRepository:
             full_name=full_name,
             phone=phone,
             role=role,
+            is_guest=is_guest,
         )
         self.session.add(user)
         await self.session.flush()
@@ -113,6 +115,7 @@ class ProfileRepository:
                     skill_level=pref.get("skill_level", SkillLevel.INTERMEDIATE),
                     primary_position=pref.get("primary_position"),
                     secondary_position=pref.get("secondary_position"),
+                    strength_tags=pref.get("strength_tags") or [],
                 )
                 profile.sport_preferences.append(pref_obj)
 

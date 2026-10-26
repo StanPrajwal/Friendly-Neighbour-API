@@ -2,6 +2,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Dict
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -32,9 +33,14 @@ from app.modules.matches.schemas import (
     MatchJoinResponse,
     MatchParticipantRead,
     MatchChallengeCreate,
+    GuestJoinRequest,
+    GuestJoinResponse,
 )
+from app.modules.auth.service import AuthService, issue_tokens
+from app.modules.match_requests.models import MatchRequest, MatchRequestStatus
 from app.modules.notifications.models import NotificationType
 from app.modules.notifications.service import NotificationService
+from app.modules.stats.service import sync_match_stats
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import SportRepository
 from app.modules.teams.repository import TeamRepository
@@ -155,6 +161,8 @@ class MatchService:
             raise AppException(400, "CANNOT_MODIFY", f"Cannot modify match with status '{match.status}'.")
 
         updated = await self.match_repo.update(match, payload.model_dump(exclude_unset=True))
+        # The organizer can mark a match completed by hand; its stats follow the status
+        await sync_match_stats(self.session, updated)
         confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED and p.user_id != user.id]
         if confirmed_user_ids:
             await self.notif_service.notify_users(
@@ -267,6 +275,22 @@ class MatchService:
                 match_status=match.status,
             )
 
+    async def guest_join(
+        self, match_id: uuid.UUID, payload: GuestJoinRequest, team_side: str = "UNASSIGNED"
+    ) -> GuestJoinResponse:
+        """
+        Join from a shared link without signing up: creates a guest account and joins it
+        in one transaction, so a failed join leaves no guest behind.
+        """
+        # Fail fast before creating anyone; join_match re-checks under the lock
+        match = await self.get_match_or_404(match_id)
+        if match.status in [MatchStatus.CANCELLED, MatchStatus.COMPLETED]:
+            raise AppException(400, "MATCH_CLOSED", f"Cannot join match with status '{match.status}'.")
+
+        guest = await AuthService(self.session).create_guest(payload.full_name, payload.phone)
+        join = await self.join_match(guest, match_id, team_side=team_side)
+        return GuestJoinResponse(join=join, tokens=issue_tokens(guest))
+
     async def withdraw_from_match(self, user: User, match_id: uuid.UUID) -> None:
         """
         Withdraw from match with slot re-allocation and waitlist auto-promotion.
@@ -330,6 +354,13 @@ class MatchService:
         await self.verify_match_creator(match, user)
 
         match.status = MatchStatus.CANCELLED
+        await sync_match_stats(self.session, match)
+        # Nobody should accept an invite to a cancelled match
+        await self.session.execute(
+            update(MatchRequest)
+            .where(MatchRequest.match_id == match.id, MatchRequest.status == MatchRequestStatus.PENDING)
+            .values(status=MatchRequestStatus.CANCELLED, responded_at=datetime.now(timezone.utc))
+        )
         confirmed_user_ids = [p.user_id for p in match.participants if p.status == ParticipantStatus.CONFIRMED and p.user_id != user.id]
         if confirmed_user_ids:
             await self.notif_service.notify_users(

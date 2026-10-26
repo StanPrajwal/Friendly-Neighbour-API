@@ -3,15 +3,18 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
+from app.core.exceptions import EntityNotFoundException
 from app.modules.users.models import User
 from app.modules.users.schemas import (
     PlayerProfileRead,
     PlayerProfileUpdate,
     SportRead,
+    StrengthTagRead,
     UserRead,
     UserUpdate,
 )
 from app.modules.users.service import ProfileService, SportService, UserService
+from app.modules.users.strengths import STRENGTH_TAGS
 
 router = APIRouter(tags=["Users & Profiles"])
 
@@ -88,3 +91,17 @@ async def list_sports(
     """List all supported sports in the community (e.g. Cricket, Football)."""
     service = SportService(db)
     return await service.list_sports()
+
+
+@router.get(
+    "/sports/{slug}/strength-tags",
+    response_model=List[StrengthTagRead],
+    status_code=status.HTTP_200_OK,
+    summary="Strengths a player can pick for this sport (max 3)",
+)
+async def list_strength_tags(slug: str):
+    """Fixed list so organizers can filter on it, e.g. Fast bowler, Finisher, Goalkeeper."""
+    tags = STRENGTH_TAGS.get(slug)
+    if tags is None:
+        raise EntityNotFoundException("Sport", slug)
+    return [StrengthTagRead(key=key, label=label) for key, label in tags.items()]

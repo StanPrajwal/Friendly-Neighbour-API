@@ -19,6 +19,8 @@ import app.modules.cricket.models  # noqa
 import app.modules.football.models  # noqa
 import app.modules.notifications.models  # noqa
 import app.modules.feedback.models  # noqa
+import app.modules.stats.models  # noqa
+import app.modules.match_requests.models  # noqa
 from app.core.logging import setup_logging, logger
 
 # Initialize structured logging

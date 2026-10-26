@@ -38,6 +38,7 @@ from app.modules.cricket.schemas import (
 from app.modules.matches.models import Match, MatchStatus, ParticipantStatus
 from app.modules.matches.repository import MatchRepository
 from app.modules.notifications.models import NotificationType
+from app.modules.stats.service import sync_match_stats
 from app.modules.notifications.service import NotificationService
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
@@ -315,6 +316,8 @@ class CricketScoringService:
                             data={"match_id": str(match.id)},
                         )
 
+            if match.status == MatchStatus.COMPLETED:
+                await sync_match_stats(self.session, match)
             await self.session.commit()
             return await self.get_live_scoreboard(match_id)
 
@@ -498,6 +501,8 @@ class CricketScoringService:
         target_innings.is_completed = False
         if match.status == MatchStatus.COMPLETED:
             match.status = MatchStatus.LIVE
+            # The match is open again, so its stats no longer stand
+            await sync_match_stats(self.session, match)
 
         await self.session.commit()
         return await self.get_live_scoreboard(match_id)

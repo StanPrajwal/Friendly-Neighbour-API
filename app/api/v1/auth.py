@@ -2,15 +2,18 @@ from fastapi import APIRouter, Depends, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.rate_limit import auth_rate_limiter, refresh_rate_limiter
 from app.modules.auth.schemas import (
+    ClaimGuestRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
     TokenResponse,
 )
 from app.modules.auth.service import AuthService
+from app.modules.users.models import User
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -79,3 +82,20 @@ async def refresh_token(
     """Generate a new access token using a valid refresh token."""
     service = AuthService(db)
     return await service.refresh_tokens(payload.refresh_token)
+
+
+@router.post(
+    "/claim-guest",
+    response_model=TokenResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(auth_rate_limiter)],
+    summary="Save a guest account with an email and password",
+)
+async def claim_guest_account(
+    payload: ClaimGuestRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """A guest who joined from a shared link sets an email and password so they can log in on any device."""
+    service = AuthService(db)
+    return await service.claim_guest(current_user, payload)

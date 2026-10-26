@@ -4,6 +4,13 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.core.security import BCRYPT_MAX_PASSWORD_BYTES
 
 
+def _password_fits_bcrypt(v: str) -> str:
+    # Characters such as emoji take several bytes, so check bytes as well as length
+    if len(v.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES:
+        raise ValueError(f"Password is too long (maximum {BCRYPT_MAX_PASSWORD_BYTES} bytes)")
+    return v
+
+
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=72, description="8 to 72 characters")
@@ -13,10 +20,19 @@ class RegisterRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def password_fits_bcrypt(cls, v: str) -> str:
-        # Characters such as emoji take several bytes, so check bytes as well as length
-        if len(v.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES:
-            raise ValueError(f"Password is too long (maximum {BCRYPT_MAX_PASSWORD_BYTES} bytes)")
-        return v
+        return _password_fits_bcrypt(v)
+
+
+class ClaimGuestRequest(BaseModel):
+    """Turns a guest account into a full account by giving it a real email and password."""
+
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=72, description="8 to 72 characters")
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, v: str) -> str:
+        return _password_fits_bcrypt(v)
 
 
 class LoginRequest(BaseModel):

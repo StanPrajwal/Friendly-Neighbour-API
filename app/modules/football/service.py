@@ -31,6 +31,7 @@ from app.modules.matches.models import Match, MatchStatus, ParticipantStatus
 from app.modules.matches.repository import MatchRepository, MatchParticipantRepository
 from app.modules.notifications.models import NotificationType
 from app.modules.notifications.service import NotificationService
+from app.modules.stats.service import sync_match_stats
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
 
@@ -242,6 +243,8 @@ class FootballScoringService:
             if action_data.stoppage_time_minutes is not None:
                 clock.stoppage_time_minutes = action_data.stoppage_time_minutes
 
+        if match.status == MatchStatus.COMPLETED:
+            await sync_match_stats(self.session, match)
         await self.session.commit()
         return await self.get_live_scoreboard(match_id)
 
@@ -360,6 +363,9 @@ class FootballScoringService:
             raise AppException(400, "NO_EVENTS_TO_UNDO", "No active football events found to undo.")
 
         last_event.is_undone = True
+        # Fixing a mistake after full time must also fix the players' stats
+        if match.status == MatchStatus.COMPLETED:
+            await sync_match_stats(self.session, match)
         await self.session.commit()
         return await self.get_live_scoreboard(match_id)
 
