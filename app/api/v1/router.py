@@ -12,6 +12,7 @@ from app.api.v1.history import router as history_router
 from app.api.v1.feedback import router as feedback_router
 from app.api.v1.admin import router as admin_router
 from app.api.v1.match_requests import router as match_requests_router
+from app.api.v1.tournaments import router as tournaments_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -27,5 +28,6 @@ api_router.include_router(history_router)
 api_router.include_router(feedback_router)
 api_router.include_router(admin_router)
 api_router.include_router(match_requests_router)
+api_router.include_router(tournaments_router)
 
 

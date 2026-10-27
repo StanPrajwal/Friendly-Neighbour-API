@@ -11,7 +11,13 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.modules.auth.schemas import ClaimGuestRequest, LoginRequest, RegisterRequest, TokenResponse
+from app.modules.auth.schemas import (
+    ClaimGuestRequest,
+    ClaimProfileRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+)
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
 
@@ -86,6 +92,20 @@ class AuthService:
         user.is_guest = False
         await self.session.commit()
         return issue_tokens(user)
+
+    async def claim_profile(self, payload: ClaimProfileRequest) -> TokenResponse:
+        """Turn an unclaimed profile into a real account from a claim link, keeping its stats."""
+        try:
+            data = decode_token(payload.token)
+            if data.get("type") != "claim":
+                raise ValueError("wrong token type")
+            user_id = uuid.UUID(data["sub"])
+        except Exception:
+            raise AppException(400, "INVALID_CLAIM_LINK", "This claim link is invalid or has expired.")
+        user = await self.user_repo.get_by_id(user_id)
+        if not user or not user.is_active:
+            raise AppException(400, "INVALID_CLAIM_LINK", "This claim link is invalid or has expired.")
+        return await self.claim_guest(user, payload)
 
     async def authenticate(self, payload: LoginRequest) -> TokenResponse:
         user = await self.user_repo.get_by_email(payload.email)

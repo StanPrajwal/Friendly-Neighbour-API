@@ -35,6 +35,12 @@ class ClaimGuestRequest(BaseModel):
         return _password_fits_bcrypt(v)
 
 
+class ClaimProfileRequest(ClaimGuestRequest):
+    """Claim an unclaimed profile (e.g. a player a captain added to a roster) using a link's token."""
+
+    token: str = Field(..., min_length=10, max_length=2048)
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str

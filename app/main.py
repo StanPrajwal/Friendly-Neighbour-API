@@ -21,6 +21,7 @@ import app.modules.notifications.models  # noqa
 import app.modules.feedback.models  # noqa
 import app.modules.stats.models  # noqa
 import app.modules.match_requests.models  # noqa
+import app.modules.tournaments.models  # noqa
 from app.core.logging import setup_logging, logger
 
 # Initialize structured logging

@@ -7,6 +7,7 @@ from app.core.database import get_db
 from app.core.rate_limit import auth_rate_limiter, refresh_rate_limiter
 from app.modules.auth.schemas import (
     ClaimGuestRequest,
+    ClaimProfileRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
@@ -99,3 +100,19 @@ async def claim_guest_account(
     """A guest who joined from a shared link sets an email and password so they can log in on any device."""
     service = AuthService(db)
     return await service.claim_guest(current_user, payload)
+
+
+@router.post(
+    "/claim-profile",
+    response_model=TokenResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(auth_rate_limiter)],
+    summary="Claim a profile from a claim link (e.g. a player added to a tournament roster)",
+)
+async def claim_profile(
+    payload: ClaimProfileRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """The player sets an email and password; their tournament stats stay with the account."""
+    service = AuthService(db)
+    return await service.claim_profile(payload)

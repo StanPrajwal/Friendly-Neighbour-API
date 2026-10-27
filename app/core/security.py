@@ -63,6 +63,11 @@ def create_refresh_token(subject: Union[str, Any]) -> str:
     )
 
 
+def create_claim_token(subject: Union[str, Any], days: int = 30) -> str:
+    """Token in a "claim your profile" link. It can't sign anyone in: only /auth/claim-profile accepts it."""
+    return create_token(subject=subject, token_type="claim", expires_delta=timedelta(days=days))
+
+
 def decode_token(token: str) -> Dict[str, Any]:
     """Decode and validate a JWT token."""
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])

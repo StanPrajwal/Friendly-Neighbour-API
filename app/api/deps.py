@@ -57,6 +57,9 @@ async def get_optional_current_user(
         return None
     try:
         payload = decode_token(token)
+        # Only access tokens sign someone in; refresh and claim tokens must not
+        if payload.get("type") != "access":
+            return None
         user_id_str = payload.get("sub")
         if not user_id_str:
             return None
