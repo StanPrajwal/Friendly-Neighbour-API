@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Dict
-from sqlalchemy import update
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -117,10 +117,41 @@ class MatchService:
         match.participant_count = 1
         return match
 
+    async def _reject_tournament_match(self, match_id: uuid.UUID) -> None:
+        """Tournament games are played by the team rosters; players are added by their captain."""
+        from app.modules.tournaments.models import TournamentFixture
+
+        if (await self.session.execute(select(exists().where(TournamentFixture.match_id == match_id)))).scalar():
+            raise AppException(
+                400, "TOURNAMENT_MATCH", "This is a tournament game. Players are added to it by their team captain."
+            )
+
     async def get_match(self, match_id: uuid.UUID) -> Match:
         match = await self.get_match_or_404(match_id)
         match.participant_count = len([p for p in match.participants if p.status == ParticipantStatus.CONFIRMED])
+        match.tournament = await self._tournament_ref(match_id)
         return match
+
+    async def _tournament_ref(self, match_id: uuid.UUID) -> Optional[dict]:
+        from app.modules.tournaments.models import Tournament, TournamentFixture
+
+        row = (
+            await self.session.execute(
+                select(TournamentFixture, Tournament.name)
+                .join(Tournament, Tournament.id == TournamentFixture.tournament_id)
+                .where(TournamentFixture.match_id == match_id)
+            )
+        ).first()
+        if not row:
+            return None
+        fixture, name = row
+        return {
+            "id": fixture.tournament_id,
+            "name": name,
+            "fixture_number": fixture.number,
+            "pool": fixture.pool,
+            "stage": fixture.stage.value,
+        }
 
     async def list_matches(
         self,
@@ -219,6 +250,7 @@ class MatchService:
             # 2. Validate match status
             if match.status in [MatchStatus.CANCELLED, MatchStatus.COMPLETED]:
                 raise AppException(400, "MATCH_CLOSED", f"Cannot join match with status '{match.status}'.")
+            await self._reject_tournament_match(match_id)
 
             # 3. Validate duplicate participation
             existing_participant = await self.participant_repo.get_participant(match_id, user.id)
@@ -286,6 +318,7 @@ class MatchService:
         match = await self.get_match_or_404(match_id)
         if match.status in [MatchStatus.CANCELLED, MatchStatus.COMPLETED]:
             raise AppException(400, "MATCH_CLOSED", f"Cannot join match with status '{match.status}'.")
+        await self._reject_tournament_match(match_id)
 
         guest = await AuthService(self.session).create_guest(payload.full_name, payload.phone)
         join = await self.join_match(guest, match_id, team_side=team_side)

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
-from sqlalchemy import select, or_, func
+from sqlalchemy import exists, select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -70,6 +70,10 @@ class MatchRepository:
             )
             .order_by(Match.scheduled_start_time.asc())
         )
+        # Tournament games live on the tournament page, not in the pick-up match feed
+        from app.modules.tournaments.models import TournamentFixture
+
+        stmt = stmt.where(~exists().where(TournamentFixture.match_id == Match.id))
 
         if sport_id:
             stmt = stmt.where(Match.sport_id == sport_id)

@@ -6,14 +6,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_optional_current_user
 from app.core.exceptions import EntityNotFoundException
+from app.modules.tournaments.fixture_service import FixtureService
 from app.modules.tournaments.planner import check_capacity
 from app.modules.tournaments.schemas import (
     CapacityCheck,
     CapacityResult,
     ClaimLink,
+    FixturesCreate,
+    FixturesRead,
+    FixtureUpdate,
     PlayersAdd,
     PlayersAddResult,
     PlayerUpdate,
+    PoolDraw,
+    PoolsRead,
+    StandingsRead,
     TeamRead,
     TeamRegister,
     TeamRegisterResult,
@@ -245,3 +252,102 @@ async def player_claim_link(
 ):
     service = TournamentService(db)
     return await service.claim_link(current_user, tournament_id, team_id, player_id)
+
+
+# --- Pools, fixtures and tables (T1 week 2) ---
+@router.get("/{tournament_id}/pools", response_model=PoolsRead, summary="Pools and the teams in each")
+async def get_pools(
+    tournament_id: uuid.UUID,
+    viewer: Optional[User] = Depends(get_optional_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = TournamentService(db)
+    tournament = await service.get_or_404(tournament_id)
+    return await FixtureService(db).pools(tournament, service.is_organizer(tournament, viewer))
+
+
+@router.post("/{tournament_id}/pools/draw", response_model=PoolsRead, summary="Draw the pools (organizer)")
+async def draw_pools(
+    tournament_id: uuid.UUID,
+    payload: PoolDraw,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """RANDOM, SEEDED (organizer seeds, then player ratings, dealt in a snake) or MANUAL. Can be redone until fixtures are out."""
+    service = TournamentService(db)
+    tournament = await service.get_or_404(tournament_id)
+    service.require_organizer(tournament, current_user)
+    fixtures = FixtureService(db)
+    await fixtures.draw(tournament, payload)
+    return await fixtures.pools(await service.get_or_404(tournament_id), True)
+
+
+@router.get("/{tournament_id}/fixtures", response_model=FixturesRead, summary="Fixtures with scores and results")
+async def list_fixtures(tournament_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    tournament = await TournamentService(db).get_or_404(tournament_id)
+    return await FixtureService(db).list_fixtures(tournament)
+
+
+@router.post(
+    "/{tournament_id}/fixtures",
+    response_model=FixturesRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Make the pool fixtures and schedule them (organizer)",
+)
+async def create_fixtures(
+    tournament_id: uuid.UUID,
+    payload: FixturesCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Everyone in a pool plays everyone once. Each fixture becomes a match both rosters are in."""
+    service = TournamentService(db)
+    tournament = await service.get_or_404(tournament_id)
+    service.require_organizer(tournament, current_user)
+    fixtures = FixtureService(db)
+    warnings = await fixtures.create_fixtures(tournament, payload)
+    result = await fixtures.list_fixtures(await service.get_or_404(tournament_id))
+    result.warnings = warnings
+    return result
+
+
+@router.delete(
+    "/{tournament_id}/fixtures",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Clear the fixtures before any is played (organizer)",
+)
+async def clear_fixtures(
+    tournament_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = TournamentService(db)
+    tournament = await service.get_or_404(tournament_id)
+    service.require_organizer(tournament, current_user)
+    await FixtureService(db).clear_fixtures(tournament)
+
+
+@router.patch(
+    "/{tournament_id}/fixtures/{fixture_id}",
+    response_model=FixturesRead,
+    summary="Move a fixture to another time or ground (organizer)",
+)
+async def update_fixture(
+    tournament_id: uuid.UUID,
+    fixture_id: uuid.UUID,
+    payload: FixtureUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = TournamentService(db)
+    tournament = await service.get_or_404(tournament_id)
+    service.require_organizer(tournament, current_user)
+    fixtures = FixtureService(db)
+    await fixtures.update_fixture(tournament, fixture_id, payload)
+    return await fixtures.list_fixtures(tournament)
+
+
+@router.get("/{tournament_id}/standings", response_model=StandingsRead, summary="Points table for each pool")
+async def get_standings(tournament_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    tournament = await TournamentService(db).get_or_404(tournament_id)
+    return await FixtureService(db).standings(tournament)

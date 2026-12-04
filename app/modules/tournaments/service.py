@@ -13,6 +13,7 @@ from app.core.security import create_claim_token
 from app.modules.auth.service import AuthService
 from app.modules.notifications.models import NotificationType
 from app.modules.notifications.service import NotificationService
+from app.modules.tournaments.fixture_service import has_fixtures, sync_team_rosters
 from app.modules.tournaments.models import (
     Tournament,
     TournamentPlayer,
@@ -44,7 +45,11 @@ EDITABLE = (TournamentStatus.DRAFT, TournamentStatus.REGISTRATION_OPEN, Tourname
 STATUS_MOVES = {
     TournamentStatus.DRAFT: {TournamentStatus.REGISTRATION_OPEN, TournamentStatus.CANCELLED},
     TournamentStatus.REGISTRATION_OPEN: {TournamentStatus.REGISTRATION_CLOSED, TournamentStatus.CANCELLED},
-    TournamentStatus.REGISTRATION_CLOSED: {TournamentStatus.REGISTRATION_OPEN, TournamentStatus.CANCELLED},
+    TournamentStatus.REGISTRATION_CLOSED: {
+        TournamentStatus.REGISTRATION_OPEN,
+        TournamentStatus.IN_PROGRESS,  # once fixtures are out
+        TournamentStatus.CANCELLED,
+    },
     TournamentStatus.IN_PROGRESS: {TournamentStatus.CANCELLED},
 }
 # Teams that hold a place in the tournament (and so keep their players to themselves)
@@ -176,6 +181,8 @@ class TournamentService:
             spots_left=max(0, tournament.team_cap - counts.approved),
             registration_open=self.registration_open(tournament),
             created_at=tournament.created_at,
+            first_match_time=tournament.first_match_time,
+            slot_minutes=tournament.slot_minutes,
             is_organizer=self.is_organizer(tournament, viewer),
             my_team_id=mine,
         )
@@ -215,6 +222,7 @@ class TournamentService:
             player_count=len(team.players),
             roster_complete=len(team.players) >= tournament.roster_min,
             waitlist_position=position,
+            pool=team.pool if team.status == TournamentTeamStatus.APPROVED else None,
             players=players,
         )
 
@@ -309,9 +317,21 @@ class TournamentService:
                 "INVALID_STATUS_CHANGE",
                 f"Can't go from {tournament.status.value.lower()} to {payload.status.value.lower()}.",
             )
+        made = await has_fixtures(self.session, tournament.id)
+        if payload.status == TournamentStatus.IN_PROGRESS and not made:
+            raise AppException(400, "NO_FIXTURES", "Make the fixtures before starting the tournament.")
+        if payload.status == TournamentStatus.REGISTRATION_OPEN and made:
+            raise AppException(409, "FIXTURES_MADE", "Fixtures are out. Clear them before reopening registration.")
         tournament.status = payload.status
         await self.session.commit()
         return await self.get_or_404(tournament.id)
+
+    async def require_no_fixtures(self, tournament: Tournament) -> None:
+        """Which teams are in is fixed once fixtures are made (they'd point at a team that left)."""
+        if await has_fixtures(self.session, tournament.id):
+            raise AppException(
+                409, "FIXTURES_MADE", "Fixtures are out, so teams can't change. Clear the fixtures first."
+            )
 
     # --- Teams ---
     async def register_team(self, user: User, tournament_id: uuid.UUID, payload: TeamRegister) -> Tuple[TournamentTeam, PlayersAddResult]:
@@ -400,6 +420,7 @@ class TournamentService:
         team = await self.get_team_or_404(tournament, team_id)
         if team.status == TournamentTeamStatus.WITHDRAWN:
             raise AppException(400, "TEAM_WITHDRAWN", "This team has withdrawn.")
+        await self.require_no_fixtures(tournament)
 
         was_approved = team.status == TournamentTeamStatus.APPROVED
         if payload.status == TournamentTeamStatus.APPROVED:
@@ -409,6 +430,7 @@ class TournamentService:
         else:
             team.status = TournamentTeamStatus.REJECTED
             team.status_changed_at = _now()
+            team.pool = None
             if was_approved:
                 await self._fill_from_waitlist(tournament)
         await self._notify_captain(tournament, team)
@@ -422,9 +444,11 @@ class TournamentService:
         self.require_editable(tournament)
         if team.status == TournamentTeamStatus.WITHDRAWN:
             return team
+        await self.require_no_fixtures(tournament)
         was_approved = team.status == TournamentTeamStatus.APPROVED
         team.status = TournamentTeamStatus.WITHDRAWN
         team.status_changed_at = _now()
+        team.pool = None
         # Free the players so they can join another team; the captain row stays as the team's owner
         for p in [p for p in team.players if not p.is_captain]:
             team.players.remove(p)
@@ -444,6 +468,7 @@ class TournamentService:
         if team.status not in ACTIVE_TEAM:
             raise AppException(400, "TEAM_NOT_ACTIVE", "Players can only be added to a team that is still in the tournament.")
         result = await self._add_players(tournament, team, payload.text)
+        await sync_team_rosters(self.session, team)  # new players go into the team's upcoming fixtures
         await self.session.commit()
         return result
 
@@ -558,6 +583,7 @@ class TournamentService:
         if player.is_captain:
             raise AppException(400, "CANNOT_REMOVE_CAPTAIN", "The captain can't be removed from the team.")
         team.players.remove(player)
+        await sync_team_rosters(self.session, team)
         await self.session.commit()
 
     async def claim_link(self, user: User, tournament_id: uuid.UUID, team_id: uuid.UUID, player_id: uuid.UUID) -> ClaimLink:

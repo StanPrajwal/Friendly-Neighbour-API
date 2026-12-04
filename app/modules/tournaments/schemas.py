@@ -1,10 +1,11 @@
 import uuid
 from datetime import date, datetime
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.tournaments.models import (
+    FixtureStage,
     TieResolution,
     TournamentFormat,
     TournamentStatus,
@@ -116,6 +117,7 @@ class TournamentStatusChange(BaseModel):
     status: Literal[
         TournamentStatus.REGISTRATION_OPEN,
         TournamentStatus.REGISTRATION_CLOSED,
+        TournamentStatus.IN_PROGRESS,  # start, once fixtures are out
         TournamentStatus.CANCELLED,
     ]
 
@@ -137,6 +139,8 @@ class TournamentRead(TournamentBase):
     spots_left: int
     registration_open: bool  # open status and not past the closing time
     created_at: datetime
+    first_match_time: Optional[str] = None  # schedule settings from the last time fixtures were made
+    slot_minutes: Optional[int] = None
     # Set for the signed-in viewer
     is_organizer: bool = False
     my_team_id: Optional[uuid.UUID] = None
@@ -194,6 +198,7 @@ class TeamRead(BaseModel):
     player_count: int
     roster_complete: bool  # at least roster_min players
     waitlist_position: Optional[int] = None
+    pool: Optional[str] = None
     players: Optional[List[PlayerRead]] = None  # roster, when the viewer may see it
 
 
@@ -212,3 +217,116 @@ class ClaimLink(BaseModel):
     token: str
     expires_at: datetime
 
+
+
+# --- Pools ---
+class PoolDraw(BaseModel):
+    method: Literal["RANDOM", "SEEDED", "MANUAL"]
+    # SEEDED: optional organizer seeds (1 = strongest); unseeded teams follow, strongest player ratings first
+    seeds: Optional[Dict[uuid.UUID, int]] = None
+    # MANUAL: every approved team's pool letter
+    assignments: Optional[Dict[uuid.UUID, str]] = None
+
+
+class PoolTeam(BaseModel):
+    id: uuid.UUID
+    name: str
+    seed: Optional[int] = None
+    rating: Optional[float] = None  # average match rating of rated players, if any
+
+
+class PoolRead(BaseModel):
+    name: str
+    teams: List[PoolTeam]
+
+
+class PoolsRead(BaseModel):
+    pools: List[PoolRead]
+    unassigned: List[PoolTeam]  # approved teams not in a pool yet (e.g. approved after the draw)
+    can_draw: bool  # organizer view: the draw can be (re)done now
+    fixtures_made: bool
+
+
+# --- Fixtures ---
+HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class FixturesCreate(BaseModel):
+    first_match_time: str = Field(..., pattern=HHMM, description="Local time of the first slot each day, e.g. 07:00")
+    slot_minutes: int = Field(..., ge=15, le=600, description="Minutes from one slot's start to the next")
+    grounds: int = Field(..., ge=1, le=50)
+    slots_per_day: int = Field(..., ge=1, le=48)
+
+    @model_validator(mode="after")
+    def fits_in_a_day(self) -> "FixturesCreate":
+        hours, minutes = map(int, self.first_match_time.split(":"))
+        if hours * 60 + minutes + (self.slots_per_day - 1) * self.slot_minutes >= 24 * 60:
+            raise ValueError("The last slot of the day would start after midnight; use fewer slots or start earlier")
+        return self
+
+
+class FixtureSide(BaseModel):
+    team_id: Optional[uuid.UUID] = None
+    name: Optional[str] = None
+    source: Optional[str] = None  # e.g. "A1" before a knockout side is known
+    score: Optional[str] = None  # "84/3 (5.4)" or "2"
+
+
+class FixtureRead(BaseModel):
+    id: uuid.UUID
+    number: int
+    stage: FixtureStage
+    pool: Optional[str] = None
+    round: int
+    home: FixtureSide
+    away: FixtureSide
+    match_id: Optional[uuid.UUID] = None
+    match_status: Optional[str] = None
+    scheduled_at: Optional[datetime] = None
+    ground: Optional[int] = None
+    winner_team_id: Optional[uuid.UUID] = None
+    result: Optional[str] = None  # "Strikers won by 12 runs", "Tied", "No result"
+
+
+class FixturesRead(BaseModel):
+    fixtures: List[FixtureRead]
+    warnings: List[str] = []
+
+
+class FixtureUpdate(BaseModel):
+    scheduled_at: Optional[datetime] = None
+    ground: Optional[int] = Field(None, ge=1, le=50)
+
+
+# --- Standings ---
+class StandingRow(BaseModel):
+    team_id: uuid.UUID
+    team_name: str
+    position: int
+    played: int
+    won: int
+    lost: int
+    tied: int  # draws in football
+    no_result: int
+    points: int
+    scored: int  # runs or goals for
+    conceded: int
+    net_run_rate: Optional[float] = None  # cricket
+    goal_difference: int = 0  # football
+    form: List[str] = []
+    note: Optional[str] = None  # tie-breaker that placed the team
+    in_qualifying_place: bool = False
+
+
+class PoolStandings(BaseModel):
+    pool: str
+    rows: List[StandingRow]
+    played: int  # games finished (or called off) in this pool
+    total: int
+    complete: bool
+    advance: int  # how many go through
+
+
+class StandingsRead(BaseModel):
+    sport: str
+    pools: List[PoolStandings]

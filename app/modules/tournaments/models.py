@@ -39,6 +39,11 @@ class TieResolution(str, enum.Enum):
     ORGANIZER_DECIDES = "ORGANIZER_DECIDES"
 
 
+class FixtureStage(str, enum.Enum):
+    POOL = "POOL"
+    KNOCKOUT = "KNOCKOUT"
+
+
 class TournamentTeamStatus(str, enum.Enum):
     PENDING = "PENDING"  # waiting for the organizer
     APPROVED = "APPROVED"
@@ -82,6 +87,9 @@ class Tournament(Base):
     grounds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     match_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     slots_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Schedule settings, remembered from the last time fixtures were made
+    first_match_time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "07:00", local time
+    slot_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     status: Mapped[TournamentStatus] = mapped_column(
         Enum(TournamentStatus, name="tournament_status_enum", native_enum=False),
@@ -121,6 +129,9 @@ class TournamentTeam(Base):
         nullable=False,
     )
     seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pool: Mapped[str | None] = mapped_column(String(2), nullable=True)  # "A", "B"... once drawn
+    # The app-wide team this entry plays as, so matches, scorecards and team history work as usual
+    team_id: Mapped[uuid.UUID | None] = mapped_column(GUID, ForeignKey("teams.id", ondelete="SET NULL"), nullable=True)
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -168,3 +179,40 @@ class TournamentPlayer(Base):
 
     team: Mapped["TournamentTeam"] = relationship("TournamentTeam", back_populates="players")
     user: Mapped["User"] = relationship("User", lazy="selectin")
+
+
+class TournamentFixture(Base):
+    """One scheduled game in a tournament. The game itself is an ordinary match, scored as usual."""
+
+    __tablename__ = "tournament_fixtures"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID, primary_key=True, default=uuid.uuid4)
+    tournament_id: Mapped[uuid.UUID] = mapped_column(
+        GUID, ForeignKey("tournaments.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    stage: Mapped[FixtureStage] = mapped_column(
+        Enum(FixtureStage, name="fixture_stage_enum", native_enum=False), nullable=False
+    )
+    pool: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    round: Mapped[int] = mapped_column(Integer, nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)  # match number in the tournament, 1, 2, 3...
+    home_team_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID, ForeignKey("tournament_teams.id", ondelete="SET NULL"), nullable=True
+    )
+    away_team_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID, ForeignKey("tournament_teams.id", ondelete="SET NULL"), nullable=True
+    )
+    # Where a knockout side comes from before it is known, e.g. "A1" or "W-QF1"
+    home_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    away_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    match_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID, ForeignKey("matches.id", ondelete="SET NULL"), unique=True, nullable=True
+    )
+    ground: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1-based
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    home_team: Mapped["TournamentTeam | None"] = relationship("TournamentTeam", foreign_keys=[home_team_id], lazy="selectin")
+    away_team: Mapped["TournamentTeam | None"] = relationship("TournamentTeam", foreign_keys=[away_team_id], lazy="selectin")

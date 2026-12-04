@@ -79,6 +79,16 @@ class MatchParticipantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MatchTournamentRef(BaseModel):
+    """Set when the match is a tournament fixture: rosters come from the teams, nobody joins."""
+
+    id: uuid.UUID
+    name: str
+    fixture_number: int
+    pool: Optional[str] = None
+    stage: str
+
+
 class MatchRead(MatchBase):
     id: uuid.UUID
     sport_id: uuid.UUID
@@ -96,7 +106,7 @@ class MatchRead(MatchBase):
     opposing_team: Optional[TeamRead] = None
     participants: List[MatchParticipantRead] = []
     participant_count: int = 0
-
+    tournament: Optional[MatchTournamentRef] = None
 
     model_config = ConfigDict(from_attributes=True)
 

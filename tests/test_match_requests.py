@@ -8,8 +8,15 @@ from app.modules.match_requests import service as request_service
 from app.modules.match_requests.models import MatchRequest
 from app.modules.match_requests.service import availability_slot, distance_band
 
-# Tue 1 Dec 2026, 11:30 IST -> a weekday-morning game
-MATCH_START = "2026-12-01T06:00:00Z"
+
+def _next_tuesday_morning() -> str:
+    """A Tuesday 11:30 IST at least a week ahead -> a weekday-morning game that is always in the future."""
+    day = datetime.now(timezone.utc).date() + timedelta(days=7)
+    day += timedelta(days=(1 - day.weekday()) % 7)
+    return f"{day.isoformat()}T06:00:00Z"
+
+
+MATCH_START = _next_tuesday_morning()
 VENUE = (12.9352, 77.6245)  # Koramangala
 
 
